@@ -11,17 +11,18 @@
 <style>
 /* Layout: one column scorepad — totals at top, round entry, then round-by-round ledger. */
 :root {
-  --bg: #eef2ee;
-  --surface: #ffffff;
-  --sunk: #e2e9e3;
-  --line: #cdd8cf;
-  --fg: #16201a;
-  --muted: #5b6b60;
-  --felt: #1f5c3f;
-  --felt-ink: #ffffff;
-  --red: #b3261e;
-  --gold: #a86b00;
-  --gold-soft: #fbefd6;
+  /* Earth: sandstone ground, moss accent, rust for negatives, ochre for the winner */
+  --bg: #efe7da;
+  --surface: #faf6ef;
+  --sunk: #e4d8c6;
+  --line: #d2c2ab;
+  --fg: #2e241b;
+  --muted: #76675a;
+  --felt: #5d6b35;
+  --felt-ink: #fbf7ef;
+  --red: #a3452a;
+  --gold: #a8711c;
+  --gold-soft: #f3e3c2;
   --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
@@ -29,15 +30,15 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0d1a13; --surface: #14261c; --sunk: #0f2017; --line: #24402f;
-    --fg: #e6efe8; --muted: #93a99a; --felt: #3fa173; --felt-ink: #06140c;
-    --red: #ff7b72; --gold: #f0b54a; --gold-soft: #2e2510; color-scheme: dark;
+    --bg: #1d1712; --surface: #28201a; --sunk: #221b15; --line: #43372b;
+    --fg: #efe5d7; --muted: #b3a291; --felt: #a7b56f; --felt-ink: #1d1712;
+    --red: #e48b68; --gold: #dca850; --gold-soft: #3a2c17; color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0d1a13; --surface: #14261c; --sunk: #0f2017; --line: #24402f;
-  --fg: #e6efe8; --muted: #93a99a; --felt: #3fa173; --felt-ink: #06140c;
-  --red: #ff7b72; --gold: #f0b54a; --gold-soft: #2e2510; color-scheme: dark;
+  --bg: #1d1712; --surface: #28201a; --sunk: #221b15; --line: #43372b;
+  --fg: #efe5d7; --muted: #b3a291; --felt: #a7b56f; --felt-ink: #1d1712;
+  --red: #e48b68; --gold: #dca850; --gold-soft: #3a2c17; color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body {
