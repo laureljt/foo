@@ -154,6 +154,9 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
 .ledger .out { color: var(--muted); font-family: var(--body); font-style: italic; }
 .panel.editing { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
 
+.manual { display: grid; gap: 4px; max-width: 360px; }
+.manual label { font-size: 0.85rem; font-weight: 500; }
+.manual .inbox button { font-size: 0.9rem; white-space: nowrap; }
 .status { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 0.8rem; color: var(--muted); }
 .status i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .status.live i { background: var(--felt); box-shadow: 0 0 0 3px color-mix(in srgb, var(--felt) 25%, transparent); }
@@ -524,6 +527,14 @@ div.ptab { border: 1px solid var(--line); border-radius: 8px; background: var(--
           <div class="cards">
             ${set.cards.map(([c, v]) => `<button class="card" data-v="${v}" data-c="${c}" aria-label="Add ${c === "★" ? "Joker" : c}, ${v} points">${c}<small>${v}</small></button>`).join("")}
           </div>
+          <div class="manual">
+            <label for="m-score">Or type points for ${esc(p.name)}</label>
+            <div class="inbox">
+              <input id="m-score" inputmode="numeric" placeholder="e.g. 25 or -10" autocomplete="off">
+              <button id="m-add">Add points</button>
+            </div>
+            <span class="hint" id="m-err">Use a minus sign for points against them. Adds to any cards tapped.</span>
+          </div>
           <div class="tally" aria-live="polite">
             ${hand.length ? hand.map((it, i) => `<button class="tchip ${it.sign < 0 ? "minus" : ""}" data-ti="${i}" title="Remove this card" aria-label="Remove ${esc(chipText(it))}">${esc(chipText(it))}</button>`).join("")
               : `<span class="empty">No cards yet. ${high ? "Tap the cards they laid down, switch to In hand, then tap the rest." : "Leave empty if they went out."}</span>`}
@@ -596,6 +607,18 @@ div.ptab { border: 1px solid var(--line); border-radius: 8px; background: var(--
     document.querySelectorAll("[data-sign]").forEach(el => el.onclick = () => { sign = +el.dataset.sign; render(); });
     const cu = $("c-undo"); if (cu) cu.onclick = () => { handOf(active).pop(); queueHand(); render(); };
     const cc = $("c-clear"); if (cc) cc.onclick = () => { hands[active] = []; queueHand(); render(); };
+    const mIn = $("m-score"), mAdd = $("m-add");
+    const addTyped = () => {
+      const n = parseScore(mIn.value);
+      if (isNaN(n) || n === 0 || mIn.value.trim() === "") {
+        const e = $("m-err"); e.textContent = "Enter a whole number like 25 or -10."; e.classList.add("err"); mIn.focus(); return;
+      }
+      handOf(active).push({ c: String(Math.abs(n)), v: Math.abs(n), sign: n < 0 ? -1 : 1, typed: true });
+      queueHand(); render();
+      const again = $("m-score"); if (again) again.focus({ preventScroll: true });
+    };
+    if (mAdd) mAdd.onclick = addTyped;
+    if (mIn) mIn.addEventListener("keydown", e => { if (e.key === "Enter") addTyped(); });
     const cn = $("c-next"); if (cn) cn.onclick = () => {
       const i = state.players.findIndex(q => q.id === active); active = state.players[i + 1].id;
       if (state.mode === "high") sign = 1; render(); focusCards();
