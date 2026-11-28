@@ -11,34 +11,23 @@
 <style>
 /* Layout: one column scorepad — totals at top, round entry, then round-by-round ledger. */
 :root {
-  /* Earth: sandstone ground, moss accent, rust for negatives, ochre for the winner */
-  --bg: #efe7da;
-  --surface: #faf6ef;
-  --sunk: #e4d8c6;
-  --line: #d2c2ab;
-  --fg: #2e241b;
-  --muted: #76675a;
-  --felt: #5d6b35;
-  --felt-ink: #fbf7ef;
-  --red: #a3452a;
-  --gold: #a8711c;
-  --gold-soft: #f3e3c2;
+  /* Sand & cream: one light look in every theme. Moss accent, rust for negatives, ochre for the winner */
+  color-scheme: light;
+  --bg: #f6efe2;
+  --surface: #fffbf4;
+  --sunk: #efe5d3;
+  --line: #e3d4bc;
+  --fg: #3b2f24;
+  --muted: #86766a;
+  --felt: #6b7a40;
+  --felt-ink: #fffbf4;
+  --red: #a8492c;
+  --gold: #b07c26;
+  --gold-soft: #f8ead0;
   --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --r: 10px;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #1d1712; --surface: #28201a; --sunk: #221b15; --line: #43372b;
-    --fg: #efe5d7; --muted: #b3a291; --felt: #a7b56f; --felt-ink: #1d1712;
-    --red: #e48b68; --gold: #dca850; --gold-soft: #3a2c17; color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #1d1712; --surface: #28201a; --sunk: #221b15; --line: #43372b;
-  --fg: #efe5d7; --muted: #b3a291; --felt: #a7b56f; --felt-ink: #1d1712;
-  --red: #e48b68; --gold: #dca850; --gold-soft: #3a2c17; color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body {
