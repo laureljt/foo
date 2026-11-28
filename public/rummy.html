@@ -146,6 +146,14 @@ tfoot td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--fg); 
 td.act { width: 1%; }
 td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-radius: 6px; background: var(--bg); font-family: var(--mono); text-align: right; }
 
+.ledger tbody.is-editing { background: var(--gold-soft); }
+.ledger tr.score td { border-bottom: 0; padding-bottom: 2px; }
+.ledger tr.log td { white-space: normal; vertical-align: top; padding-top: 0; padding-bottom: 10px; font-size: 0.72rem; line-height: 1.7; max-width: 9rem; }
+.ledger .lc { display: inline-block; margin-left: 3px; padding: 0 4px; border-radius: 3px; background: var(--sunk); color: var(--fg); }
+.ledger .lc.minus { color: var(--red); }
+.ledger .out { color: var(--muted); font-family: var(--body); font-style: italic; }
+.panel.editing { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+
 /* Setup */
 .plist { display: grid; gap: 8px; }
 .plist .prow { display: flex; gap: 6px; }
@@ -192,15 +200,22 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
 
   function sampleGame() {
     const a = uid(), b = uid(), c = uid();
-    return {
+    const g = {
       sample: true, target: 500, mode: "high", values: "r500",
       players: [{ id: a, name: "Grandma" }, { id: b, name: "Sam" }, { id: c, name: "Riley" }],
       rounds: [
-        { id: uid(), s: { [a]: 85, [b]: 40, [c]: -15 } },
-        { id: uid(), s: { [a]: 20, [b]: 110, [c]: 35 } },
-        { id: uid(), s: { [a]: 65, [b]: -10, [c]: 90 } }
+        { id: uid(), s: { [a]: 85, [b]: 40, [c]: -15 }, c: {
+          [a]: ["+A","+A","+A","+K","+K","+K","+Q","+Q"], [b]: ["+7","+8","+9","+10","+J","-4"], [c]: ["+3","+3","+3","-★","-J","-6"] } },
+        { id: uid(), s: { [a]: 20, [b]: 110, [c]: 35 }, c: {
+          [a]: ["+5","+5","+5","+2","-K"], [b]: ["+★","+Q","+Q","+Q","+K","+K","+K","+A","+10","+10","+10"], [c]: ["+J","+J","+J","+8","-2"] } },
+        { id: uid(), s: { [a]: 65, [b]: -10, [c]: 90 }, c: {
+          [a]: ["+10","+10","+10","+A","+9","+9","-6"], [b]: ["+4","+4","+4","-K","-Q","-9"], [c]: ["+A","+A","+A","+★","+K","+Q","+J","-5"] } }
       ]
     };
+    // score each sample round from its cards
+    const val = c => VALUES.r500.cards.find(x => x[0] === c)[1];
+    g.rounds.forEach(r => { r.s = {}; Object.keys(r.c).forEach(pid => r.s[pid] = r.c[pid].reduce((t, x) => t + (x[0] === "-" ? -1 : 1) * val(x.slice(1)), 0)); });
+    return g;
   }
 
   let state;
@@ -213,7 +228,7 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
   let active = null;         // player whose cards are being entered
   let sign = 1;              // 1 = melded, -1 = still in hand
   let editing = null;        // round id being edited
-  let editDraft = {};
+  let stash = null;          // the new round's cards, kept aside while an old round is edited
   let confirmNew = false;
   let setupDraft = null;
   let setupErr = "";
@@ -376,17 +391,31 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
         }).join("")}
       </section>
 
-      ${!over || winner === "tie" ? renderEntry() : ""}
+      ${!over || winner === "tie" || editing ? renderEntry() : ""}
 
       ${renderLedger(t)}
     `;
   }
 
+  const cardValue = c => { const hit = VALUES[state.values].cards.find(x => x[0] === c); return hit ? hit[1] : 0; };
+  const toStr = it => it.typed ? "=" + it.v * it.sign : (it.sign < 0 ? "-" : "+") + it.c;
+  function roundItems(r, pid) {
+    const rec = r.c && r.c[pid];
+    if (rec && rec.length) return rec.map(x => {
+      if (x[0] === "=") { const n = +x.slice(1); return { c: String(Math.abs(n)), v: Math.abs(n), sign: n < 0 ? -1 : 1, typed: true }; }
+      return { c: x.slice(1), v: cardValue(x.slice(1)), sign: x[0] === "-" ? -1 : 1 };
+    });
+    const sc = +r.s[pid] || 0;   // older rounds with only a number
+    return sc ? [{ c: String(Math.abs(sc)), v: Math.abs(sc), sign: sc < 0 ? -1 : 1, typed: true }] : [];
+  }
+  const chipText = it => (it.sign < 0 ? "−" : "+") + it.c + (it.typed ? " pts" : "");
+
   const handOf = pid => hands[pid] || (hands[pid] = []);
   const handSum = pid => (hands[pid] || []).reduce((a, it) => a + it.v * it.sign, 0);
 
   function renderEntry() {
-    const n = state.rounds.length + 1;
+    const editIdx = editing ? state.rounds.findIndex(r => r.id === editing) : -1;
+    const n = editIdx >= 0 ? editIdx + 1 : state.rounds.length + 1;
     const high = state.mode === "high";
     if (!state.players.some(p => p.id === active)) active = state.players[0].id;
     if (!high) sign = -1;
@@ -399,9 +428,9 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
       ? "Pick a player, then tap the cards they laid down and the cards left in their hand."
       : "Pick a player, then tap the cards left in their hand. Whoever went out scores 0.";
     return `
-      <section class="panel" aria-labelledby="entry-h">
+      <section class="panel ${editIdx >= 0 ? "editing" : ""}" id="entry" aria-labelledby="entry-h">
         <div class="panel-head">
-          <h2 id="entry-h">Round ${n}</h2>
+          <h2 id="entry-h">${editIdx >= 0 ? "Editing round " + n : "Round " + n}</h2>
           <span class="hint">${hint}</span>
         </div>
         <div class="ptabs" role="tablist" aria-label="Player">
@@ -426,7 +455,7 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
             ${set.cards.map(([c, v]) => `<button class="card" data-v="${v}" data-c="${c}" aria-label="Add ${c === "★" ? "Joker" : c}, ${v} points">${c}<small>${v}</small></button>`).join("")}
           </div>
           <div class="tally" aria-live="polite">
-            ${hand.length ? hand.map((it, i) => `<button class="tchip ${it.sign < 0 ? "minus" : ""}" data-ti="${i}" title="Remove this card" aria-label="Remove ${it.c}">${it.sign < 0 ? "−" : "+"}${it.c}</button>`).join("")
+            ${hand.length ? hand.map((it, i) => `<button class="tchip ${it.sign < 0 ? "minus" : ""}" data-ti="${i}" title="Remove this card" aria-label="Remove ${esc(chipText(it))}">${esc(chipText(it))}</button>`).join("")
               : `<span class="empty">No cards yet. ${high ? "Tap the cards they laid down, switch to In hand, then tap the rest." : "Leave empty if they went out."}</span>`}
           </div>
           <div class="row" style="justify-content:space-between">
@@ -438,27 +467,32 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
             </div>
           </div>
         </div>
-        <div class="row"><button class="primary" id="addround">Add round ${n}</button>
+        <div class="row">${editIdx >= 0
+          ? `<button class="primary" id="ed-save">Save round ${n}</button><button id="ed-cancel">Cancel</button>`
+          : `<button class="primary" id="addround">Add round ${n}</button>`}
           <span class="hint">Scores: ${state.players.map(q => esc(q.name) + " " + handSum(q.id)).join(" · ")}</span></div>
       </section>`;
   }
 
   function renderLedger(t) {
     if (!state.rounds.length) return `<section class="panel"><h2>Rounds</h2><p class="hint" style="margin:0">No rounds yet. Enter the first hand above.</p></section>`;
+    const logCell = (r, p) => {
+      const items = roundItems(r, p.id);
+      if (!items.length) return `<span class="out">went out</span>`;
+      return items.map(it => `<span class="lc ${it.sign < 0 ? "minus" : ""}">${esc(chipText(it))}</span>`).join("");
+    };
     return `
       <section class="panel">
-        <div class="panel-head"><h2>Rounds</h2><span class="hint">Tap Edit to fix a mistake.</span></div>
+        <div class="panel-head"><h2>Rounds</h2><span class="hint">Each round lists the cards behind every score. Tap Edit to change them.</span></div>
         <div class="scroll">
-          <table>
+          <table class="ledger">
             <thead><tr><th>#</th>${state.players.map(p => `<th>${esc(p.name)}</th>`).join("")}<th></th></tr></thead>
-            <tbody>
-              ${state.rounds.map((r, i) => editing === r.id
-                ? `<tr><td>${i + 1}</td>${state.players.map(p => `<td><input id="ed-${p.id}" data-pid="${p.id}" class="ed-in" inputmode="numeric" value="${esc(editDraft[p.id] ?? "")}" aria-label="${esc(p.name)} round ${i + 1}"></td>`).join("")}
-                   <td class="act"><button class="ghost" id="ed-save">Save</button><button class="ghost" id="ed-cancel">Cancel</button></td></tr>`
-                : `<tr><td>${i + 1}</td>${state.players.map(p => { const v = +r.s[p.id] || 0; const cs = r.c && r.c[p.id] && r.c[p.id].length ? r.c[p.id].join(" ") : ""; return `<td class="${v < 0 ? "neg" : ""}"${cs ? ` title="${esc(cs)}"` : ""}>${v}</td>`; }).join("")}
-                   <td class="act"><button class="ghost" data-edit="${r.id}">Edit</button><button class="ghost danger" data-del="${r.id}" aria-label="Delete round ${i + 1}">✕</button></td></tr>`
-              ).join("")}
-            </tbody>
+            ${state.rounds.map((r, i) => `<tbody class="${editing === r.id ? "is-editing" : ""}">
+              <tr class="score"><td>${i + 1}</td>${state.players.map(p => { const v = +r.s[p.id] || 0; return `<td class="${v < 0 ? "neg" : ""}">${v}</td>`; }).join("")}
+                <td class="act">${editing === r.id ? `<span class="hint">Editing</span>`
+                  : `<button class="ghost" data-edit="${r.id}">Edit</button><button class="ghost danger" data-del="${r.id}" aria-label="Delete round ${i + 1}">✕</button>`}</td></tr>
+              <tr class="log"><td></td>${state.players.map(p => `<td>${logCell(r, p)}</td>`).join("")}<td></td></tr>
+            </tbody>`).join("")}
             <tfoot><tr><td>Total</td>${state.players.map(p => `<td class="${t[p.id] < 0 ? "neg" : ""}">${t[p.id]}</td>`).join("")}<td></td></tr></tfoot>
           </table>
         </div>
@@ -501,32 +535,39 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     // ledger
     document.querySelectorAll("[data-edit]").forEach(el => el.onclick = () => {
       const r = state.rounds.find(x => x.id === el.dataset.edit);
-      editing = r.id; editDraft = {}; state.players.forEach(p => editDraft[p.id] = String(+r.s[p.id] || 0)); render();
+      if (!editing) stash = { hands, active, sign };
+      editing = r.id; hands = {};
+      state.players.forEach(p => hands[p.id] = roundItems(r, p.id));
+      active = state.players[0].id; sign = 1; render();
+      const panel = document.getElementById("entry"); if (panel) panel.scrollIntoView({ block: "start", behavior: "smooth" });
     });
     document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => {
       if (el.dataset.confirm) { state.rounds = state.rounds.filter(x => x.id !== el.dataset.del); save(); render(); return; }
       el.dataset.confirm = "1"; el.textContent = "Delete?";
     });
-    document.querySelectorAll(".ed-in").forEach(el => {
-      el.addEventListener("input", e => { editDraft[el.dataset.pid] = e.target.value; });
-      el.addEventListener("keydown", e => { if (e.key === "Enter") saveEdit(); if (e.key === "Escape") { editing = null; render(); } });
-    });
     const es = $("ed-save"); if (es) es.onclick = saveEdit;
-    const ec = $("ed-cancel"); if (ec) ec.onclick = () => { editing = null; render(); };
+    const ec = $("ed-cancel"); if (ec) ec.onclick = endEdit;
   }
 
   function focusCards() { const c = document.querySelector(".card"); if (c) c.focus({ preventScroll: true }); }
 
+  function endEdit() {
+    const id = editing; editing = null;
+    if (stash) { hands = stash.hands; active = stash.active; sign = stash.sign; stash = null; } else { hands = {}; active = null; sign = 1; }
+    render();
+    const row = document.querySelector(`[data-edit="${id}"]`); if (row) row.scrollIntoView({ block: "center" });
+  }
+
   function saveEdit() {
-    const r = state.rounds.find(x => x.id === editing); if (!r) return;
-    const s = {};
-    for (const p of state.players) { const v = parseScore(editDraft[p.id]); if (isNaN(v)) return; s[p.id] = v; }
-    r.s = s; editing = null; save(); render();
+    const r = state.rounds.find(x => x.id === editing); if (!r) return endEdit();
+    const sc = {}, c = {};
+    for (const p of state.players) { sc[p.id] = handSum(p.id); c[p.id] = (hands[p.id] || []).map(toStr); }
+    r.s = sc; r.c = c; save(); endEdit();
   }
 
   function addRound() {
     const s = {}, c = {};
-    for (const p of state.players) { s[p.id] = handSum(p.id); c[p.id] = (hands[p.id] || []).map(it => (it.sign < 0 ? "-" : "+") + it.c); }
+    for (const p of state.players) { s[p.id] = handSum(p.id); c[p.id] = (hands[p.id] || []).map(toStr); }
     state.rounds.push({ id: uid(), s, c });
     hands = {}; active = state.players[0].id; sign = 1; save(); render();
     const tab = document.querySelector(".ptab"); if (tab) tab.focus({ preventScroll: true });
