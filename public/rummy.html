@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rummy Scorepad</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: one column scorepad — totals at top, round entry, then round-by-round ledger. */
+:root {
+  --bg: #eef2ee;
+  --surface: #ffffff;
+  --sunk: #e2e9e3;
+  --line: #cdd8cf;
+  --fg: #16201a;
+  --muted: #5b6b60;
+  --felt: #1f5c3f;
+  --felt-ink: #ffffff;
+  --red: #b3261e;
+  --gold: #a86b00;
+  --gold-soft: #fbefd6;
+  --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --r: 10px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1a13; --surface: #14261c; --sunk: #0f2017; --line: #24402f;
+    --fg: #e6efe8; --muted: #93a99a; --felt: #3fa173; --felt-ink: #06140c;
+    --red: #ff7b72; --gold: #f0b54a; --gold-soft: #2e2510; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1a13; --surface: #14261c; --sunk: #0f2017; --line: #24402f;
+  --fg: #e6efe8; --muted: #93a99a; --felt: #3fa173; --felt-ink: #06140c;
+  --red: #ff7b72; --gold: #f0b54a; --gold-soft: #2e2510; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px;
+}
+.wrap { max-width: 760px; margin: 0 auto; display: grid; gap: 20px; }
+h1, h2 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: 1.9rem; font-weight: 800; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px; }
+h1 .suits { font-size: 1.1rem; letter-spacing: 2px; color: var(--muted); font-weight: 600; }
+h1 .suits .r { color: var(--red); }
+h2 { font-size: 1.05rem; font-weight: 600; }
+.label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.meta { color: var(--muted); font-size: 0.9rem; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+button, select, input { font: inherit; color: inherit; }
+button {
+  border: 1px solid var(--line); background: var(--surface); border-radius: 8px;
+  padding: 8px 14px; cursor: pointer; font-weight: 500;
+}
+button:hover { border-color: var(--felt); }
+button.primary { background: var(--felt); color: var(--felt-ink); border-color: var(--felt); font-weight: 600; }
+button.ghost { background: transparent; border-color: transparent; color: var(--muted); padding: 6px 8px; }
+button.ghost:hover { color: var(--fg); }
+button.danger { color: var(--red); }
+:focus-visible { outline: 2px solid var(--felt); outline-offset: 2px; }
+
+.notice {
+  background: var(--gold-soft); border: 1px solid var(--gold); color: var(--fg);
+  border-radius: var(--r); padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between;
+}
+
+/* Scoreboard */
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
+.player {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r);
+  padding: 12px 14px; display: grid; gap: 6px; position: relative; min-width: 0;
+}
+.player.lead { border-color: var(--felt); box-shadow: inset 0 0 0 1px var(--felt); }
+.player .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player .total { font-family: var(--mono); font-size: 2rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.player .total.neg { color: var(--red); }
+.bar { height: 6px; background: var(--sunk); border-radius: 3px; overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--felt); border-radius: 3px; transition: width .3s; }
+.player .sub { font-size: 0.8rem; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
+.chip {
+  position: absolute; top: 10px; right: 10px; font-size: 0.68rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.06em; padding: 2px 7px; border-radius: 99px;
+  background: var(--felt); color: var(--felt-ink);
+}
+.chip.win { background: var(--gold); color: var(--felt-ink); }
+
+/* Panels */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; display: grid; gap: 14px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+.entry { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.field label { font-size: 0.85rem; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox { display: flex; gap: 4px; }
+.inbox input {
+  flex: 1 1 0; width: 0; min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); font-family: var(--mono); font-size: 1.05rem; font-variant-numeric: tabular-nums;
+}
+.inbox input:focus { border-color: var(--felt); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--felt) 30%, transparent); }
+.inbox button { padding: 6px 9px; font-size: 1rem; line-height: 1; }
+
+/* Card counter */
+.counter { background: var(--sunk); border-radius: var(--r); padding: 14px; display: grid; gap: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: var(--surface); padding: 6px 12px; }
+.seg button[aria-pressed="true"] { background: var(--felt); color: var(--felt-ink); font-weight: 600; }
+.cards { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.card {
+  aspect-ratio: 5 / 7; max-width: 100%; border-radius: 6px; border: 1px solid var(--line); background: var(--surface);
+  font-family: var(--display); font-weight: 800; font-size: 1.15rem; padding: 0;
+  display: grid; place-items: center; position: relative;
+}
+.card small { position: absolute; bottom: 3px; font-family: var(--mono); font-size: 0.62rem; color: var(--muted); font-weight: 500; }
+.card:active { transform: translateY(1px); }
+.tally { display: flex; flex-wrap: wrap; gap: 4px; min-height: 26px; align-items: center; }
+.tally span {
+  font-family: var(--mono); font-size: 0.8rem; padding: 2px 6px; border-radius: 4px;
+  background: var(--surface); border: 1px solid var(--line);
+}
+.tally span.minus { color: var(--red); }
+.tally .empty { color: var(--muted); font-size: 0.85rem; border: 0; background: none; font-family: var(--body); }
+
+/* Ledger */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; color: var(--muted); }
+th { font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+td { font-family: var(--mono); }
+td.neg { color: var(--red); }
+tfoot td { font-weight: 700; border-bottom: 0; border-top: 2px solid var(--fg); }
+td.act { width: 1%; }
+td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-radius: 6px; background: var(--bg); font-family: var(--mono); text-align: right; }
+
+/* Setup */
+.plist { display: grid; gap: 8px; }
+.plist .prow { display: flex; gap: 6px; }
+.plist input, .setup select, .setup input[type=number] {
+  flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
+}
+.setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.setup .field select, .setup .field input { width: 100%; }
+.hint { font-size: 0.82rem; color: var(--muted); }
+.err { color: var(--red); font-size: 0.85rem; }
+
+.banner {
+  background: var(--felt); color: var(--felt-ink); border-radius: var(--r); padding: 16px 18px;
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+}
+.banner h2 { font-size: 1.4rem; font-weight: 800; }
+.banner button { background: var(--felt-ink); color: var(--felt); border-color: var(--felt-ink); font-weight: 600; }
+
+@media (max-width: 480px) {
+  .player { padding: 10px 12px; }
+  .player .total { font-size: 1.6rem; }
+  .chip { position: static; justify-self: start; order: -1; }
+  .cards { grid-template-columns: repeat(5, 1fr); }
+  h1 { font-size: 1.6rem; }
+}
+@media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
+</style>
+</head>
+<body>
+
+<div class="wrap" id="app"></div>
+
+<script>
+(function () {
+  const KEY = "rummy-scorepad-v1";
+  const uid = () => Math.random().toString(36).slice(2, 9);
+
+  const VALUES = {
+    r500: { label: "Rummy 500", desc: "A = 15 · 2–9 = 5 · 10–K = 10 · Joker = 15",
+      cards: [["A",15],["2",5],["3",5],["4",5],["5",5],["6",5],["7",5],["8",5],["9",5],["10",10],["J",10],["Q",10],["K",10],["★",15]] },
+    pip: { label: "Pip value", desc: "A = 1 · 2–10 = face value · J/Q/K = 10",
+      cards: [["A",1],["2",2],["3",3],["4",4],["5",5],["6",6],["7",7],["8",8],["9",9],["10",10],["J",10],["Q",10],["K",10]] }
+  };
+
+  function sampleGame() {
+    const a = uid(), b = uid(), c = uid();
+    return {
+      sample: true, target: 500, mode: "high", values: "r500",
+      players: [{ id: a, name: "Grandma" }, { id: b, name: "Sam" }, { id: c, name: "Riley" }],
+      rounds: [
+        { id: uid(), s: { [a]: 85, [b]: 40, [c]: -15 } },
+        { id: uid(), s: { [a]: 20, [b]: 110, [c]: 35 } },
+        { id: uid(), s: { [a]: 65, [b]: -10, [c]: 90 } }
+      ]
+    };
+  }
+
+  let state;
+  try { state = JSON.parse(localStorage.getItem(KEY)); } catch (e) { state = null; }
+  if (!state || !Array.isArray(state.players)) state = sampleGame();
+
+  // UI-only state
+  let view = state.sample ? "board" : (state.players.length ? "board" : "setup");
+  let draft = {};            // playerId -> string in entry inputs
+  let editing = null;        // round id being edited
+  let editDraft = {};
+  let counter = { open: false, pid: null, sign: 1, items: [] };
+  let confirmNew = false;
+  let setupDraft = null;
+  let setupErr = "";
+
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  const fmt = n => (n > 0 ? "" : "") + n;
+
+  function totals() {
+    const t = {};
+    state.players.forEach(p => t[p.id] = 0);
+    state.rounds.forEach(r => state.players.forEach(p => t[p.id] += (+r.s[p.id] || 0)));
+    return t;
+  }
+
+  function standing() {
+    const t = totals();
+    const ids = state.players.map(p => p.id);
+    if (!ids.length) return { t, leader: null, winner: null };
+    const best = state.mode === "high" ? Math.max(...ids.map(i => t[i])) : Math.min(...ids.map(i => t[i]));
+    const leaders = ids.filter(i => t[i] === best);
+    const reached = ids.some(i => t[i] >= state.target);
+    let winner = null;
+    if (reached && state.rounds.length) {
+      winner = leaders.length === 1 ? leaders[0] : "tie";
+    }
+    return { t, leaders: state.rounds.length ? leaders : [], winner };
+  }
+
+  function render() {
+    const app = document.getElementById("app");
+    if (view === "setup") { app.innerHTML = renderSetup(); bindSetup(); return; }
+    app.innerHTML = renderBoard();
+    bindBoard();
+  }
+
+  function suits() {
+    return '<span class="suits" aria-hidden="true">♠<span class="r">♥</span>♣<span class="r">♦</span></span>';
+  }
+
+  /* ---------- Setup ---------- */
+  function renderSetup() {
+    if (!setupDraft) {
+      setupDraft = {
+        names: state.sample || !state.players.length ? ["", ""] : state.players.map(p => p.name),
+        target: state.target || 500, mode: state.mode || "high", values: state.values || "r500"
+      };
+    }
+    const d = setupDraft;
+    return `
+      <header><h1>New game ${suits()}</h1></header>
+      <section class="panel">
+        <div class="panel-head"><h2>Players</h2><span class="hint">2 to 8 players</span></div>
+        <div class="plist">
+          ${d.names.map((n, i) => `
+            <div class="prow">
+              <input id="pn-${i}" data-i="${i}" class="pname" placeholder="Player ${i + 1}" value="${esc(n)}" maxlength="24" aria-label="Player ${i + 1} name">
+              ${d.names.length > 2 ? `<button class="ghost" data-rm="${i}" aria-label="Remove player ${i + 1}">✕</button>` : ""}
+            </div>`).join("")}
+        </div>
+        ${d.names.length < 8 ? `<div><button id="addp">+ Add player</button></div>` : ""}
+      </section>
+      <section class="panel">
+        <h2>Rules</h2>
+        <div class="setup">
+          <div class="field">
+            <label for="s-mode">Who wins</label>
+            <select id="s-mode">
+              <option value="high" ${d.mode === "high" ? "selected" : ""}>Highest score wins (Rummy 500)</option>
+              <option value="low" ${d.mode === "low" ? "selected" : ""}>Lowest score wins (penalty points)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="s-target">Game ends at</label>
+            <input id="s-target" type="number" min="10" step="10" value="${d.target}">
+          </div>
+          <div class="field">
+            <label for="s-values">Card values for the counter</label>
+            <select id="s-values">
+              ${Object.entries(VALUES).map(([k, v]) => `<option value="${k}" ${d.values === k ? "selected" : ""}>${v.label}</option>`).join("")}
+            </select>
+            <span class="hint" id="s-vdesc">${VALUES[d.values].desc}</span>
+          </div>
+        </div>
+        <p class="hint" style="margin:0">${d.mode === "high"
+          ? "Once anyone reaches the target, the highest total wins."
+          : "Once anyone reaches the target, the game ends and the lowest total wins."}</p>
+      </section>
+      ${setupErr ? `<p class="err" role="alert">${esc(setupErr)}</p>` : ""}
+      <div class="row">
+        <button class="primary" id="start">Start game</button>
+        ${!state.sample && state.players.length ? `<button id="cancel">Back to current game</button>` : ""}
+      </div>`;
+  }
+
+  function bindSetup() {
+    const d = setupDraft;
+    document.querySelectorAll(".pname").forEach(el => el.addEventListener("input", e => { d.names[+el.dataset.i] = e.target.value; }));
+    document.querySelectorAll("[data-rm]").forEach(el => el.onclick = () => { d.names.splice(+el.dataset.rm, 1); render(); });
+    const add = document.getElementById("addp");
+    if (add) add.onclick = () => { d.names.push(""); render(); document.getElementById("pn-" + (d.names.length - 1)).focus(); };
+    document.getElementById("s-mode").onchange = e => { d.mode = e.target.value; if (d.mode === "low" && d.target === 500) d.target = 100; else if (d.mode === "high" && d.target === 100) d.target = 500; render(); };
+    document.getElementById("s-target").oninput = e => { d.target = +e.target.value; };
+    document.getElementById("s-values").onchange = e => { d.values = e.target.value; document.getElementById("s-vdesc").textContent = VALUES[d.values].desc; };
+    const c = document.getElementById("cancel");
+    if (c) c.onclick = () => { setupDraft = null; setupErr = ""; view = "board"; render(); };
+    document.getElementById("start").onclick = () => {
+      const names = d.names.map((n, i) => n.trim() || `Player ${i + 1}`);
+      if (names.length < 2) { setupErr = "Add at least two players."; render(); return; }
+      if (!(d.target > 0)) { setupErr = "Set a target score above zero."; render(); return; }
+      state = { sample: false, target: Math.round(d.target), mode: d.mode, values: d.values,
+        players: names.map(n => ({ id: uid(), name: n })), rounds: [] };
+      setupDraft = null; setupErr = ""; draft = {}; editing = null; counter = { open: false, pid: null, sign: 1, items: [] };
+      save(); view = "board"; render();
+    };
+  }
+
+  /* ---------- Board ---------- */
+  function renderBoard() {
+    const { t, leaders, winner } = standing();
+    const over = !!winner;
+    const winName = winner && winner !== "tie" ? state.players.find(p => p.id === winner).name : null;
+    const ruleText = `${state.mode === "high" ? "High score wins" : "Low score wins"} · game to ${state.target} · ${VALUES[state.values].label} values`;
+
+    return `
+      <header>
+        <div>
+          <h1>Rummy Scorepad ${suits()}</h1>
+          <div class="meta">${ruleText}</div>
+        </div>
+        <div class="row">
+          ${confirmNew
+            ? `<span class="hint">Clear all scores?</span><button class="danger" id="newyes">Yes, new game</button><button id="newno">Keep playing</button>`
+            : `<button id="newgame">New game</button>`}
+        </div>
+      </header>
+
+      ${state.sample ? `<div class="notice"><span>This is a sample game so you can see how it works. Start a new game to enter your own players.</span><button class="primary" id="newgame2">Set up my game</button></div>` : ""}
+
+      ${over ? `<div class="banner" role="status">
+          <div><div class="label" style="color:inherit;opacity:.8">Game over after ${state.rounds.length} rounds</div>
+          <h2>${winName ? esc(winName) + " wins with " + t[winner] : "It's a tie at " + t[leaders[0]] + " — play another hand"}</h2></div>
+          ${winName ? `<button id="again">Rematch, same players</button>` : ""}
+        </div>` : ""}
+
+      <section class="board" aria-label="Totals">
+        ${state.players.map(p => {
+          const v = t[p.id];
+          const pct = Math.max(0, Math.min(100, v / state.target * 100));
+          const isLead = leaders.includes(p.id);
+          const toGo = state.target - v;
+          return `<div class="player ${isLead ? "lead" : ""}">
+            ${winner === p.id ? `<span class="chip win">Winner</span>` : isLead && !over ? `<span class="chip">Leads</span>` : ""}
+            <div class="name" title="${esc(p.name)}">${esc(p.name)}</div>
+            <div class="total ${v < 0 ? "neg" : ""}">${v}</div>
+            <div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+            <div class="sub"><span>${toGo > 0 ? toGo + " to " + state.target : "Reached " + state.target}</span></div>
+          </div>`;
+        }).join("")}
+      </section>
+
+      ${!over || winner === "tie" ? renderEntry() : ""}
+
+      ${renderLedger(t)}
+    `;
+  }
+
+  function renderEntry() {
+    const n = state.rounds.length + 1;
+    const hint = state.mode === "high"
+      ? "Points from melds minus cards left in hand. Negative numbers are fine."
+      : "Points caught in each player's hand. The player who went out usually scores 0.";
+    return `
+      <section class="panel" aria-labelledby="entry-h">
+        <div class="panel-head">
+          <h2 id="entry-h">Round ${n}</h2>
+          <span class="hint">${hint}</span>
+        </div>
+        <div class="entry">
+          ${state.players.map((p, i) => `
+            <div class="field">
+              <label for="in-${p.id}">${esc(p.name)}</label>
+              <div class="inbox">
+                <input id="in-${p.id}" data-pid="${p.id}" class="score-in" inputmode="numeric" pattern="-?[0-9]*" placeholder="0" value="${esc(draft[p.id] ?? "")}" autocomplete="off">
+                <button class="cnt" data-pid="${p.id}" title="Count cards for ${esc(p.name)}" aria-label="Count cards for ${esc(p.name)}">🂠</button>
+                <button class="neg-t" data-pid="${p.id}" title="Make negative" aria-label="Flip sign for ${esc(p.name)}">±</button>
+              </div>
+            </div>`).join("")}
+        </div>
+        ${counter.open ? renderCounter() : ""}
+        <p class="err" id="entry-err" role="alert" hidden></p>
+        <div class="row"><button class="primary" id="addround">Add round ${n}</button><span class="hint">Blank boxes count as 0.</span></div>
+      </section>`;
+  }
+
+  function renderCounter() {
+    const p = state.players.find(x => x.id === counter.pid);
+    const sum = counter.items.reduce((a, it) => a + it.v * it.sign, 0);
+    const set = VALUES[state.values];
+    return `
+      <div class="counter" aria-label="Card counter">
+        <div class="panel-head">
+          <div><div class="label">Counting cards for</div><strong>${esc(p ? p.name : "")}</strong></div>
+          ${state.mode === "high" ? `<div class="seg" role="group" aria-label="Card type">
+            <button data-sign="1" aria-pressed="${counter.sign === 1}">Melded +</button>
+            <button data-sign="-1" aria-pressed="${counter.sign === -1}">In hand −</button>
+          </div>` : ""}
+        </div>
+        <div class="cards">
+          ${set.cards.map(([c, v]) => `<button class="card" data-v="${v}" data-c="${c}" aria-label="${c === "★" ? "Joker" : c}, ${v} points">${c}<small>${v}</small></button>`).join("")}
+        </div>
+        <div class="tally" aria-live="polite">
+          ${counter.items.length ? counter.items.map(it => `<span class="${it.sign < 0 ? "minus" : ""}">${it.sign < 0 ? "−" : "+"}${it.c}</span>`).join("") : `<span class="empty">Tap each card to add it up.</span>`}
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <div><span class="label">Total</span> <span class="num" style="font-size:1.4rem;font-weight:700">${sum}</span></div>
+          <div class="row">
+            <button class="ghost" id="c-undo" ${counter.items.length ? "" : "disabled"}>Undo card</button>
+            <button class="ghost" id="c-clear">Clear</button>
+            <button id="c-close">Cancel</button>
+            <button class="primary" id="c-use">Use ${sum}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderLedger(t) {
+    if (!state.rounds.length) return `<section class="panel"><h2>Rounds</h2><p class="hint" style="margin:0">No rounds yet. Enter the first hand above.</p></section>`;
+    return `
+      <section class="panel">
+        <div class="panel-head"><h2>Rounds</h2><span class="hint">Tap Edit to fix a mistake.</span></div>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>#</th>${state.players.map(p => `<th>${esc(p.name)}</th>`).join("")}<th></th></tr></thead>
+            <tbody>
+              ${state.rounds.map((r, i) => editing === r.id
+                ? `<tr><td>${i + 1}</td>${state.players.map(p => `<td><input id="ed-${p.id}" data-pid="${p.id}" class="ed-in" inputmode="numeric" value="${esc(editDraft[p.id] ?? "")}" aria-label="${esc(p.name)} round ${i + 1}"></td>`).join("")}
+                   <td class="act"><button class="ghost" id="ed-save">Save</button><button class="ghost" id="ed-cancel">Cancel</button></td></tr>`
+                : `<tr><td>${i + 1}</td>${state.players.map(p => { const v = +r.s[p.id] || 0; return `<td class="${v < 0 ? "neg" : ""}">${v}</td>`; }).join("")}
+                   <td class="act"><button class="ghost" data-edit="${r.id}">Edit</button><button class="ghost danger" data-del="${r.id}" aria-label="Delete round ${i + 1}">✕</button></td></tr>`
+              ).join("")}
+            </tbody>
+            <tfoot><tr><td>Total</td>${state.players.map(p => `<td class="${t[p.id] < 0 ? "neg" : ""}">${t[p.id]}</td>`).join("")}<td></td></tr></tfoot>
+          </table>
+        </div>
+      </section>`;
+  }
+
+  function parseScore(s) {
+    s = String(s ?? "").trim().replace(/[−–]/g, "-");
+    if (s === "" || s === "-") return 0;
+    if (!/^-?\d+$/.test(s)) return NaN;
+    return parseInt(s, 10);
+  }
+
+  function goSetup() { confirmNew = false; setupDraft = null; view = "setup"; render(); }
+
+  function bindBoard() {
+    const $ = id => document.getElementById(id);
+    const ng = $("newgame"); if (ng) ng.onclick = () => { if (state.sample) return goSetup(); confirmNew = true; render(); };
+    const ng2 = $("newgame2"); if (ng2) ng2.onclick = goSetup;
+    const ny = $("newyes"); if (ny) ny.onclick = goSetup;
+    const nn = $("newno"); if (nn) nn.onclick = () => { confirmNew = false; render(); };
+    const ag = $("again"); if (ag) ag.onclick = () => { state.rounds = []; state.sample = false; draft = {}; save(); render(); };
+
+    document.querySelectorAll(".score-in").forEach(el => {
+      el.addEventListener("input", e => { draft[el.dataset.pid] = e.target.value; });
+      el.addEventListener("keydown", e => {
+        if (e.key === "Enter") {
+          const ins = [...document.querySelectorAll(".score-in")];
+          const i = ins.indexOf(el);
+          if (i < ins.length - 1) ins[i + 1].focus(); else addRound();
+        }
+      });
+    });
+    document.querySelectorAll(".neg-t").forEach(el => el.onclick = () => {
+      const pid = el.dataset.pid; const v = parseScore(draft[pid]);
+      draft[pid] = isNaN(v) ? draft[pid] : String(v === 0 ? "-" : -v);
+      render(); const i = $("in-" + pid); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+    });
+    document.querySelectorAll(".cnt").forEach(el => el.onclick = () => {
+      counter = { open: true, pid: el.dataset.pid, sign: 1, items: [] }; render();
+    });
+
+    // counter
+    document.querySelectorAll(".card").forEach(el => el.onclick = () => {
+      counter.items.push({ c: el.dataset.c, v: +el.dataset.v, sign: counter.sign }); render();
+      const again = document.querySelector(`.card[data-c="${CSS.escape(el.dataset.c)}"]`); if (again) again.focus();
+    });
+    document.querySelectorAll("[data-sign]").forEach(el => el.onclick = () => { counter.sign = +el.dataset.sign; render(); });
+    const cu = $("c-undo"); if (cu) cu.onclick = () => { counter.items.pop(); render(); };
+    const cc = $("c-clear"); if (cc) cc.onclick = () => { counter.items = []; render(); };
+    const cx = $("c-close"); if (cx) cx.onclick = () => { counter.open = false; render(); };
+    const cuse = $("c-use"); if (cuse) cuse.onclick = () => {
+      const sum = counter.items.reduce((a, it) => a + it.v * it.sign, 0);
+      const pid = counter.pid; draft[pid] = String(sum); counter.open = false; render();
+      const i = $("in-" + pid); if (i) i.focus();
+    };
+
+    const ar = $("addround"); if (ar) ar.onclick = addRound;
+
+    // ledger
+    document.querySelectorAll("[data-edit]").forEach(el => el.onclick = () => {
+      const r = state.rounds.find(x => x.id === el.dataset.edit);
+      editing = r.id; editDraft = {}; state.players.forEach(p => editDraft[p.id] = String(+r.s[p.id] || 0)); render();
+    });
+    document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => {
+      if (el.dataset.confirm) { state.rounds = state.rounds.filter(x => x.id !== el.dataset.del); save(); render(); return; }
+      el.dataset.confirm = "1"; el.textContent = "Delete?";
+    });
+    document.querySelectorAll(".ed-in").forEach(el => {
+      el.addEventListener("input", e => { editDraft[el.dataset.pid] = e.target.value; });
+      el.addEventListener("keydown", e => { if (e.key === "Enter") saveEdit(); if (e.key === "Escape") { editing = null; render(); } });
+    });
+    const es = $("ed-save"); if (es) es.onclick = saveEdit;
+    const ec = $("ed-cancel"); if (ec) ec.onclick = () => { editing = null; render(); };
+  }
+
+  function saveEdit() {
+    const r = state.rounds.find(x => x.id === editing); if (!r) return;
+    const s = {};
+    for (const p of state.players) { const v = parseScore(editDraft[p.id]); if (isNaN(v)) return; s[p.id] = v; }
+    r.s = s; editing = null; save(); render();
+  }
+
+  function addRound() {
+    const s = {}; let bad = null;
+    for (const p of state.players) { const v = parseScore(draft[p.id]); if (isNaN(v)) { bad = p; break; } s[p.id] = v; }
+    const err = document.getElementById("entry-err");
+    if (bad) { err.textContent = `${bad.name}'s score isn't a whole number. Use digits, with a minus sign for negatives.`; err.hidden = false; document.getElementById("in-" + bad.id).focus(); return; }
+    state.rounds.push({ id: uid(), s });
+    draft = {}; counter.open = false; save(); render();
+    const first = document.querySelector(".score-in"); if (first) first.focus({ preventScroll: true });
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>
