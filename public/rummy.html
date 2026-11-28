@@ -111,6 +111,18 @@ button.danger { color: var(--red); }
 .inbox input:focus { border-color: var(--felt); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--felt) 30%, transparent); }
 .inbox button { padding: 6px 9px; font-size: 1rem; line-height: 1; }
 
+/* Player picker */
+.ptabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.ptab { display: grid; gap: 2px; text-align: left; padding: 8px 12px; min-width: 0; }
+.ptab[aria-selected="true"] { border-color: var(--felt); box-shadow: inset 0 0 0 1px var(--felt); background: var(--sunk); }
+.pt-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-sum { font-size: 1.25rem; font-weight: 700; }
+.pt-cnt { font-size: 0.75rem; color: var(--muted); }
+.neg { color: var(--red); }
+.tchip { font-family: var(--mono); font-size: 0.85rem; padding: 3px 8px; border-radius: 5px; }
+.tchip.minus { color: var(--red); }
+.tchip:hover { text-decoration: line-through; }
+
 /* Card counter */
 .counter { background: var(--sunk); border-radius: var(--r); padding: 14px; display: grid; gap: 12px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -207,10 +219,11 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
 
   // UI-only state
   let view = state.sample ? "board" : (state.players.length ? "board" : "setup");
-  let draft = {};            // playerId -> string in entry inputs
+  let hands = {};            // playerId -> [{c, v, sign}] cards tapped this round
+  let active = null;         // player whose cards are being entered
+  let sign = 1;              // 1 = melded, -1 = still in hand
   let editing = null;        // round id being edited
   let editDraft = {};
-  let counter = { open: false, pid: null, sign: 1, items: [] };
   let confirmNew = false;
   let setupDraft = null;
   let setupErr = "";
@@ -289,7 +302,7 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
             <input id="s-target" type="number" min="10" step="10" value="${d.target}">
           </div>
           <div class="field">
-            <label for="s-values">Card values for the counter</label>
+            <label for="s-values">Card values</label>
             <select id="s-values">
               ${Object.entries(VALUES).map(([k, v]) => `<option value="${k}" ${d.values === k ? "selected" : ""}>${v.label}</option>`).join("")}
             </select>
@@ -324,7 +337,7 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
       if (!(d.target > 0)) { setupErr = "Set a target score above zero."; render(); return; }
       state = { sample: false, target: Math.round(d.target), mode: d.mode, values: d.values,
         players: names.map(n => ({ id: uid(), name: n })), rounds: [] };
-      setupDraft = null; setupErr = ""; draft = {}; editing = null; counter = { open: false, pid: null, sign: 1, items: [] };
+      setupDraft = null; setupErr = ""; hands = {}; active = null; sign = 1; editing = null;
       save(); view = "board"; render();
     };
   }
@@ -379,63 +392,65 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     `;
   }
 
+  const handOf = pid => hands[pid] || (hands[pid] = []);
+  const handSum = pid => (hands[pid] || []).reduce((a, it) => a + it.v * it.sign, 0);
+
   function renderEntry() {
     const n = state.rounds.length + 1;
-    const hint = state.mode === "high"
-      ? "Points from melds minus cards left in hand. Negative numbers are fine."
-      : "Points caught in each player's hand. The player who went out usually scores 0.";
+    const high = state.mode === "high";
+    if (!state.players.some(p => p.id === active)) active = state.players[0].id;
+    if (!high) sign = -1;
+    const p = state.players.find(x => x.id === active);
+    const idx = state.players.indexOf(p);
+    const last = idx === state.players.length - 1;
+    const hand = handOf(active);
+    const set = VALUES[state.values];
+    const hint = high
+      ? "Pick a player, then tap the cards they laid down and the cards left in their hand."
+      : "Pick a player, then tap the cards left in their hand. Whoever went out scores 0.";
     return `
       <section class="panel" aria-labelledby="entry-h">
         <div class="panel-head">
           <h2 id="entry-h">Round ${n}</h2>
           <span class="hint">${hint}</span>
         </div>
-        <div class="entry">
-          ${state.players.map((p, i) => `
-            <div class="field">
-              <label for="in-${p.id}">${esc(p.name)}</label>
-              <div class="inbox">
-                <input id="in-${p.id}" data-pid="${p.id}" class="score-in" inputmode="numeric" pattern="-?[0-9]*" placeholder="0" value="${esc(draft[p.id] ?? "")}" autocomplete="off">
-                <button class="cnt" data-pid="${p.id}" title="Count cards for ${esc(p.name)}" aria-label="Count cards for ${esc(p.name)}">🂠</button>
-                <button class="neg-t" data-pid="${p.id}" title="Make negative" aria-label="Flip sign for ${esc(p.name)}">±</button>
-              </div>
-            </div>`).join("")}
+        <div class="ptabs" role="tablist" aria-label="Player">
+          ${state.players.map(q => {
+            const sum = handSum(q.id), cnt = (hands[q.id] || []).length;
+            return `<button role="tab" class="ptab" data-pid="${q.id}" aria-selected="${q.id === active}">
+              <span class="pt-name">${esc(q.name)}</span>
+              <span class="pt-sum num ${sum < 0 ? "neg" : ""}">${sum}</span>
+              <span class="pt-cnt">${cnt} card${cnt === 1 ? "" : "s"}</span>
+            </button>`;
+          }).join("")}
         </div>
-        ${counter.open ? renderCounter() : ""}
-        <p class="err" id="entry-err" role="alert" hidden></p>
-        <div class="row"><button class="primary" id="addround">Add round ${n}</button><span class="hint">Blank boxes count as 0.</span></div>
-      </section>`;
-  }
-
-  function renderCounter() {
-    const p = state.players.find(x => x.id === counter.pid);
-    const sum = counter.items.reduce((a, it) => a + it.v * it.sign, 0);
-    const set = VALUES[state.values];
-    return `
-      <div class="counter" aria-label="Card counter">
-        <div class="panel-head">
-          <div><div class="label">Counting cards for</div><strong>${esc(p ? p.name : "")}</strong></div>
-          ${state.mode === "high" ? `<div class="seg" role="group" aria-label="Card type">
-            <button data-sign="1" aria-pressed="${counter.sign === 1}">Melded +</button>
-            <button data-sign="-1" aria-pressed="${counter.sign === -1}">In hand −</button>
-          </div>` : ""}
-        </div>
-        <div class="cards">
-          ${set.cards.map(([c, v]) => `<button class="card" data-v="${v}" data-c="${c}" aria-label="${c === "★" ? "Joker" : c}, ${v} points">${c}<small>${v}</small></button>`).join("")}
-        </div>
-        <div class="tally" aria-live="polite">
-          ${counter.items.length ? counter.items.map(it => `<span class="${it.sign < 0 ? "minus" : ""}">${it.sign < 0 ? "−" : "+"}${it.c}</span>`).join("") : `<span class="empty">Tap each card to add it up.</span>`}
-        </div>
-        <div class="row" style="justify-content:space-between">
-          <div><span class="label">Total</span> <span class="num" style="font-size:1.4rem;font-weight:700">${sum}</span></div>
-          <div class="row">
-            <button class="ghost" id="c-undo" ${counter.items.length ? "" : "disabled"}>Undo card</button>
-            <button class="ghost" id="c-clear">Clear</button>
-            <button id="c-close">Cancel</button>
-            <button class="primary" id="c-use">Use ${sum}</button>
+        <div class="counter" aria-label="Cards for ${esc(p.name)}">
+          <div class="panel-head">
+            <div><div class="label">${esc(p.name)}'s cards</div></div>
+            ${high ? `<div class="seg" role="group" aria-label="Where the next cards are">
+              <button data-sign="1" aria-pressed="${sign === 1}">Laid down +</button>
+              <button data-sign="-1" aria-pressed="${sign === -1}">In hand −</button>
+            </div>` : `<span class="hint">Cards left in hand count against them.</span>`}
+          </div>
+          <div class="cards">
+            ${set.cards.map(([c, v]) => `<button class="card" data-v="${v}" data-c="${c}" aria-label="Add ${c === "★" ? "Joker" : c}, ${v} points">${c}<small>${v}</small></button>`).join("")}
+          </div>
+          <div class="tally" aria-live="polite">
+            ${hand.length ? hand.map((it, i) => `<button class="tchip ${it.sign < 0 ? "minus" : ""}" data-ti="${i}" title="Remove this card" aria-label="Remove ${it.c}">${it.sign < 0 ? "−" : "+"}${it.c}</button>`).join("")
+              : `<span class="empty">No cards yet. ${high ? "Tap the cards they laid down, switch to In hand, then tap the rest." : "Leave empty if they went out."}</span>`}
+          </div>
+          <div class="row" style="justify-content:space-between">
+            <div><span class="label">Score this round</span> <span class="num ${handSum(active) < 0 ? "neg" : ""}" style="font-size:1.5rem;font-weight:700">${handSum(active)}</span></div>
+            <div class="row">
+              <button class="ghost" id="c-undo" ${hand.length ? "" : "disabled"}>Undo card</button>
+              <button class="ghost" id="c-clear" ${hand.length ? "" : "disabled"}>Clear</button>
+              ${last ? "" : `<button id="c-next">Next: ${esc(state.players[idx + 1].name)} →</button>`}
+            </div>
           </div>
         </div>
-      </div>`;
+        <div class="row"><button class="primary" id="addround">Add round ${n}</button>
+          <span class="hint">Scores: ${state.players.map(q => esc(q.name) + " " + handSum(q.id)).join(" · ")}</span></div>
+      </section>`;
   }
 
   function renderLedger(t) {
@@ -450,7 +465,7 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
               ${state.rounds.map((r, i) => editing === r.id
                 ? `<tr><td>${i + 1}</td>${state.players.map(p => `<td><input id="ed-${p.id}" data-pid="${p.id}" class="ed-in" inputmode="numeric" value="${esc(editDraft[p.id] ?? "")}" aria-label="${esc(p.name)} round ${i + 1}"></td>`).join("")}
                    <td class="act"><button class="ghost" id="ed-save">Save</button><button class="ghost" id="ed-cancel">Cancel</button></td></tr>`
-                : `<tr><td>${i + 1}</td>${state.players.map(p => { const v = +r.s[p.id] || 0; return `<td class="${v < 0 ? "neg" : ""}">${v}</td>`; }).join("")}
+                : `<tr><td>${i + 1}</td>${state.players.map(p => { const v = +r.s[p.id] || 0; const cs = r.c && r.c[p.id] && r.c[p.id].length ? r.c[p.id].join(" ") : ""; return `<td class="${v < 0 ? "neg" : ""}"${cs ? ` title="${esc(cs)}"` : ""}>${v}</td>`; }).join("")}
                    <td class="act"><button class="ghost" data-edit="${r.id}">Edit</button><button class="ghost danger" data-del="${r.id}" aria-label="Delete round ${i + 1}">✕</button></td></tr>`
               ).join("")}
             </tbody>
@@ -475,40 +490,20 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     const ng2 = $("newgame2"); if (ng2) ng2.onclick = goSetup;
     const ny = $("newyes"); if (ny) ny.onclick = goSetup;
     const nn = $("newno"); if (nn) nn.onclick = () => { confirmNew = false; render(); };
-    const ag = $("again"); if (ag) ag.onclick = () => { state.rounds = []; state.sample = false; draft = {}; save(); render(); };
+    const ag = $("again"); if (ag) ag.onclick = () => { state.rounds = []; state.sample = false; hands = {}; active = null; save(); render(); };
 
-    document.querySelectorAll(".score-in").forEach(el => {
-      el.addEventListener("input", e => { draft[el.dataset.pid] = e.target.value; });
-      el.addEventListener("keydown", e => {
-        if (e.key === "Enter") {
-          const ins = [...document.querySelectorAll(".score-in")];
-          const i = ins.indexOf(el);
-          if (i < ins.length - 1) ins[i + 1].focus(); else addRound();
-        }
-      });
-    });
-    document.querySelectorAll(".neg-t").forEach(el => el.onclick = () => {
-      const pid = el.dataset.pid; const v = parseScore(draft[pid]);
-      draft[pid] = isNaN(v) ? draft[pid] : String(v === 0 ? "-" : -v);
-      render(); const i = $("in-" + pid); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
-    });
-    document.querySelectorAll(".cnt").forEach(el => el.onclick = () => {
-      counter = { open: true, pid: el.dataset.pid, sign: 1, items: [] }; render();
-    });
-
-    // counter
+    document.querySelectorAll(".ptab").forEach(el => el.onclick = () => { active = el.dataset.pid; if (state.mode === "high") sign = 1; render(); focusCards(); });
     document.querySelectorAll(".card").forEach(el => el.onclick = () => {
-      counter.items.push({ c: el.dataset.c, v: +el.dataset.v, sign: counter.sign }); render();
-      const again = document.querySelector(`.card[data-c="${CSS.escape(el.dataset.c)}"]`); if (again) again.focus();
+      handOf(active).push({ c: el.dataset.c, v: +el.dataset.v, sign }); render();
+      const again = document.querySelector(`.card[data-c="${CSS.escape(el.dataset.c)}"]`); if (again) again.focus({ preventScroll: true });
     });
-    document.querySelectorAll("[data-sign]").forEach(el => el.onclick = () => { counter.sign = +el.dataset.sign; render(); });
-    const cu = $("c-undo"); if (cu) cu.onclick = () => { counter.items.pop(); render(); };
-    const cc = $("c-clear"); if (cc) cc.onclick = () => { counter.items = []; render(); };
-    const cx = $("c-close"); if (cx) cx.onclick = () => { counter.open = false; render(); };
-    const cuse = $("c-use"); if (cuse) cuse.onclick = () => {
-      const sum = counter.items.reduce((a, it) => a + it.v * it.sign, 0);
-      const pid = counter.pid; draft[pid] = String(sum); counter.open = false; render();
-      const i = $("in-" + pid); if (i) i.focus();
+    document.querySelectorAll(".tchip").forEach(el => el.onclick = () => { handOf(active).splice(+el.dataset.ti, 1); render(); });
+    document.querySelectorAll("[data-sign]").forEach(el => el.onclick = () => { sign = +el.dataset.sign; render(); });
+    const cu = $("c-undo"); if (cu) cu.onclick = () => { handOf(active).pop(); render(); };
+    const cc = $("c-clear"); if (cc) cc.onclick = () => { hands[active] = []; render(); };
+    const cn = $("c-next"); if (cn) cn.onclick = () => {
+      const i = state.players.findIndex(q => q.id === active); active = state.players[i + 1].id;
+      if (state.mode === "high") sign = 1; render(); focusCards();
     };
 
     const ar = $("addround"); if (ar) ar.onclick = addRound;
@@ -530,6 +525,8 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     const ec = $("ed-cancel"); if (ec) ec.onclick = () => { editing = null; render(); };
   }
 
+  function focusCards() { const c = document.querySelector(".card"); if (c) c.focus({ preventScroll: true }); }
+
   function saveEdit() {
     const r = state.rounds.find(x => x.id === editing); if (!r) return;
     const s = {};
@@ -538,13 +535,11 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
   }
 
   function addRound() {
-    const s = {}; let bad = null;
-    for (const p of state.players) { const v = parseScore(draft[p.id]); if (isNaN(v)) { bad = p; break; } s[p.id] = v; }
-    const err = document.getElementById("entry-err");
-    if (bad) { err.textContent = `${bad.name}'s score isn't a whole number. Use digits, with a minus sign for negatives.`; err.hidden = false; document.getElementById("in-" + bad.id).focus(); return; }
-    state.rounds.push({ id: uid(), s });
-    draft = {}; counter.open = false; save(); render();
-    const first = document.querySelector(".score-in"); if (first) first.focus({ preventScroll: true });
+    const s = {}, c = {};
+    for (const p of state.players) { s[p.id] = handSum(p.id); c[p.id] = (hands[p.id] || []).map(it => (it.sign < 0 ? "-" : "+") + it.c); }
+    state.rounds.push({ id: uid(), s, c });
+    hands = {}; active = state.players[0].id; sign = 1; save(); render();
+    const tab = document.querySelector(".ptab"); if (tab) tab.focus({ preventScroll: true });
   }
 
   render();
