@@ -154,6 +154,12 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
 .ledger .out { color: var(--muted); font-family: var(--body); font-style: italic; }
 .panel.editing { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
 
+.status { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 0.8rem; color: var(--muted); }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.status.live i { background: var(--felt); box-shadow: 0 0 0 3px color-mix(in srgb, var(--felt) 25%, transparent); }
+.status.wait i { background: var(--gold); }
+div.ptab { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+
 /* Setup */
 .plist { display: grid; gap: 8px; }
 .plist .prow { display: flex; gap: 6px; }
@@ -228,12 +234,54 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
   let active = null;         // player whose cards are being entered
   let sign = 1;              // 1 = melded, -1 = still in hand
   let editing = null;        // round id being edited
+  // Shared storage: the game and the hand being entered live in the page's database so every viewer sees them.
+  let gameRef = null, handRef = null;
+  let live = "local";        // local | connecting | live | stale
+  let readOnly = false;      // viewer can watch but not write
+  let remoteEmpty = false;   // shared store has no game yet
+  let handTimer = null;
+  let liveHand = {};         // last shared hand, as stored strings
   let stash = null;          // the new round's cards, kept aside while an old round is edited
   let confirmNew = false;
   let setupDraft = null;
   let setupErr = "";
 
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    if (gameRef && !readOnly && !state.sample) writeGame();
+  }
+
+  // one write at a time per document; a later change rides the next write
+  function serial(fn) {
+    let busy = false, again = false;
+    const run = async () => {
+      if (busy) { again = true; return; }
+      busy = true;
+      try { await fn(); } catch (e) { writeFailed(e); }
+      busy = false;
+      if (again) { again = false; run(); }
+    };
+    run.busy = () => busy;
+    return run;
+  }
+  const writeGame = serial(async () => {
+    await gameRef.set({ game: JSON.parse(JSON.stringify(state)), updated: Date.now() });
+    remoteEmpty = false;
+  });
+  const writeHand = serial(async () => {
+    const enc = {};
+    Object.keys(hands).forEach(pid => { if (hands[pid].length) enc[pid] = hands[pid].map(toStr); });
+    await handRef.set({ hands: enc, updated: Date.now() });
+  });
+  function queueHand(now) {
+    if (!handRef || readOnly || editing || state.sample) return;
+    clearTimeout(handTimer);
+    handTimer = setTimeout(() => { handTimer = null; writeHand(); }, now ? 0 : 350);
+  }
+  function writeFailed(e) {
+    if (e && e.code === "invalid_argument") { readOnly = true; render(); }
+    else if (e && (e.code === "revoked" || e.code === "not_granted")) { gameRef = handRef = null; live = "local"; render(); }
+  }
 
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
   const fmt = n => (n > 0 ? "" : "") + n;
@@ -342,8 +390,8 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
       if (!(d.target > 0)) { setupErr = "Set a target score above zero."; render(); return; }
       state = { sample: false, target: Math.round(d.target), mode: d.mode, values: d.values,
         players: names.map(n => ({ id: uid(), name: n })), rounds: [] };
-      setupDraft = null; setupErr = ""; hands = {}; active = null; sign = 1; editing = null;
-      save(); view = "board"; render();
+      setupDraft = null; setupErr = ""; hands = {}; active = null; sign = 1; editing = null; stash = null;
+      save(); queueHand(true); view = "board"; render();
     };
   }
 
@@ -359,15 +407,17 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
         <div>
           <h1>Rummy Scorepad ${suits()}</h1>
           <div class="meta">${ruleText}</div>
+          ${statusPill()}
         </div>
         <div class="row">
-          ${confirmNew
+          ${readOnly ? "" : confirmNew
             ? `<span class="hint">Clear all scores?</span><button class="danger" id="newyes">Yes, new game</button><button id="newno">Keep playing</button>`
             : `<button id="newgame">New game</button>`}
         </div>
       </header>
 
-      ${state.sample ? `<div class="notice"><span>This is a sample game so you can see how it works. Start a new game to enter your own players.</span><button class="primary" id="newgame2">Set up my game</button></div>` : ""}
+      ${state.sample ? `<div class="notice"><span>This is a sample game so you can see how it works. Start a new game to enter your own players.</span>${readOnly ? "" : `<button class="primary" id="newgame2">Set up my game</button>`}</div>` : ""}
+      ${!state.sample && remoteEmpty && gameRef && !readOnly ? `<div class="notice"><span>This game is saved only on this device. Share it so everyone with the link sees the scores.</span><button class="primary" id="share-local">Share this game</button></div>` : ""}
 
       ${over ? `<div class="banner" role="status">
           <div><div class="label" style="color:inherit;opacity:.8">Game over after ${state.rounds.length} rounds</div>
@@ -391,7 +441,7 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
         }).join("")}
       </section>
 
-      ${!over || winner === "tie" || editing ? renderEntry() : ""}
+      ${readOnly ? renderWatching() : (!over || winner === "tie" || editing ? renderEntry() : "")}
 
       ${renderLedger(t)}
     `;
@@ -399,22 +449,42 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
 
   const cardValue = c => { const hit = VALUES[state.values].cards.find(x => x[0] === c); return hit ? hit[1] : 0; };
   const toStr = it => it.typed ? "=" + it.v * it.sign : (it.sign < 0 ? "-" : "+") + it.c;
+  const parseItems = rec => (Array.isArray(rec) ? rec : []).filter(x => typeof x === "string" && x.length > 1).map(x => {
+    if (x[0] === "=") { const n = +x.slice(1) || 0; return { c: String(Math.abs(n)), v: Math.abs(n), sign: n < 0 ? -1 : 1, typed: true }; }
+    return { c: x.slice(1), v: cardValue(x.slice(1)), sign: x[0] === "-" ? -1 : 1 };
+  });
   function roundItems(r, pid) {
     const rec = r.c && r.c[pid];
-    if (rec && rec.length) return rec.map(x => {
-      if (x[0] === "=") { const n = +x.slice(1); return { c: String(Math.abs(n)), v: Math.abs(n), sign: n < 0 ? -1 : 1, typed: true }; }
-      return { c: x.slice(1), v: cardValue(x.slice(1)), sign: x[0] === "-" ? -1 : 1 };
-    });
+    if (rec && rec.length) return parseItems(rec);
     const sc = +r.s[pid] || 0;   // older rounds with only a number
     return sc ? [{ c: String(Math.abs(sc)), v: Math.abs(sc), sign: sc < 0 ? -1 : 1, typed: true }] : [];
   }
   const chipText = it => (it.sign < 0 ? "−" : "+") + it.c + (it.typed ? " pts" : "");
 
+  function statusPill() {
+    const m = {
+      live: ["live", readOnly ? "Live · watching" : "Live · shared with everyone on this link"],
+      connecting: ["wait", "Connecting to the shared game…"],
+      stale: ["wait", "Can't reach the shared game yet. Scores may be out of date."],
+      local: ["off", "Saved on this device only"]
+    }[live];
+    return `<div class="status ${m[0]}" role="status"><i aria-hidden="true"></i>${m[1]}</div>`;
+  }
+
+  function renderWatching() {
+    const sums = state.players.map(q => { const items = parseItems((liveHand[q.id] || [])); return { q, n: items.length, sum: items.reduce((a, it) => a + it.v * it.sign, 0) }; });
+    return `<section class="panel">
+      <div class="panel-head"><h2>Round ${state.rounds.length + 1} in progress</h2><span class="hint">You can watch. Only people with edit access can enter scores.</span></div>
+      <div class="ptabs">${sums.map(x => `<div class="ptab" aria-selected="false"><span class="pt-name">${esc(x.q.name)}</span><span class="pt-sum num ${x.sum < 0 ? "neg" : ""}">${x.sum}</span><span class="pt-cnt">${x.n} card${x.n === 1 ? "" : "s"}</span></div>`).join("")}</div>
+    </section>`;
+  }
+
   const handOf = pid => hands[pid] || (hands[pid] = []);
   const handSum = pid => (hands[pid] || []).reduce((a, it) => a + it.v * it.sign, 0);
 
   function renderEntry() {
-    const editIdx = editing ? state.rounds.findIndex(r => r.id === editing) : -1;
+    let editIdx = editing ? state.rounds.findIndex(r => r.id === editing) : -1;
+    if (editing && editIdx < 0) { editing = null; if (stash) { hands = stash.hands; active = stash.active; sign = stash.sign; stash = null; } }
     const n = editIdx >= 0 ? editIdx + 1 : state.rounds.length + 1;
     const high = state.mode === "high";
     if (!state.players.some(p => p.id === active)) active = state.players[0].id;
@@ -483,13 +553,13 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     };
     return `
       <section class="panel">
-        <div class="panel-head"><h2>Rounds</h2><span class="hint">Each round lists the cards behind every score. Tap Edit to change them.</span></div>
+        <div class="panel-head"><h2>Rounds</h2><span class="hint">Each round lists the cards behind every score.${readOnly ? "" : " Tap Edit to change them."}</span></div>
         <div class="scroll">
           <table class="ledger">
             <thead><tr><th>#</th>${state.players.map(p => `<th>${esc(p.name)}</th>`).join("")}<th></th></tr></thead>
             ${state.rounds.map((r, i) => `<tbody class="${editing === r.id ? "is-editing" : ""}">
               <tr class="score"><td>${i + 1}</td>${state.players.map(p => { const v = +r.s[p.id] || 0; return `<td class="${v < 0 ? "neg" : ""}">${v}</td>`; }).join("")}
-                <td class="act">${editing === r.id ? `<span class="hint">Editing</span>`
+                <td class="act">${readOnly ? "" : editing === r.id ? `<span class="hint">Editing</span>`
                   : `<button class="ghost" data-edit="${r.id}">Edit</button><button class="ghost danger" data-del="${r.id}" aria-label="Delete round ${i + 1}">✕</button>`}</td></tr>
               <tr class="log"><td></td>${state.players.map(p => `<td>${logCell(r, p)}</td>`).join("")}<td></td></tr>
             </tbody>`).join("")}
@@ -512,19 +582,20 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     const $ = id => document.getElementById(id);
     const ng = $("newgame"); if (ng) ng.onclick = () => { if (state.sample) return goSetup(); confirmNew = true; render(); };
     const ng2 = $("newgame2"); if (ng2) ng2.onclick = goSetup;
+    const sl = $("share-local"); if (sl) sl.onclick = () => { save(); queueHand(true); remoteEmpty = false; render(); };
     const ny = $("newyes"); if (ny) ny.onclick = goSetup;
     const nn = $("newno"); if (nn) nn.onclick = () => { confirmNew = false; render(); };
-    const ag = $("again"); if (ag) ag.onclick = () => { state.rounds = []; state.sample = false; hands = {}; active = null; save(); render(); };
+    const ag = $("again"); if (ag) ag.onclick = () => { state.rounds = []; state.sample = false; hands = {}; active = null; save(); queueHand(true); render(); };
 
     document.querySelectorAll(".ptab").forEach(el => el.onclick = () => { active = el.dataset.pid; if (state.mode === "high") sign = 1; render(); focusCards(); });
     document.querySelectorAll(".card").forEach(el => el.onclick = () => {
-      handOf(active).push({ c: el.dataset.c, v: +el.dataset.v, sign }); render();
+      handOf(active).push({ c: el.dataset.c, v: +el.dataset.v, sign }); queueHand(); render();
       const again = document.querySelector(`.card[data-c="${CSS.escape(el.dataset.c)}"]`); if (again) again.focus({ preventScroll: true });
     });
-    document.querySelectorAll(".tchip").forEach(el => el.onclick = () => { handOf(active).splice(+el.dataset.ti, 1); render(); });
+    document.querySelectorAll(".tchip").forEach(el => el.onclick = () => { handOf(active).splice(+el.dataset.ti, 1); queueHand(); render(); });
     document.querySelectorAll("[data-sign]").forEach(el => el.onclick = () => { sign = +el.dataset.sign; render(); });
-    const cu = $("c-undo"); if (cu) cu.onclick = () => { handOf(active).pop(); render(); };
-    const cc = $("c-clear"); if (cc) cc.onclick = () => { hands[active] = []; render(); };
+    const cu = $("c-undo"); if (cu) cu.onclick = () => { handOf(active).pop(); queueHand(); render(); };
+    const cc = $("c-clear"); if (cc) cc.onclick = () => { hands[active] = []; queueHand(); render(); };
     const cn = $("c-next"); if (cn) cn.onclick = () => {
       const i = state.players.findIndex(q => q.id === active); active = state.players[i + 1].id;
       if (state.mode === "high") sign = 1; render(); focusCards();
@@ -569,11 +640,49 @@ td input { width: 70px; padding: 4px 6px; border: 1px solid var(--felt); border-
     const s = {}, c = {};
     for (const p of state.players) { s[p.id] = handSum(p.id); c[p.id] = (hands[p.id] || []).map(toStr); }
     state.rounds.push({ id: uid(), s, c });
-    hands = {}; active = state.players[0].id; sign = 1; save(); render();
+    hands = {}; active = state.players[0].id; sign = 1; save(); queueHand(true); render();
     const tab = document.querySelector(".ptab"); if (tab) tab.focus({ preventScroll: true });
   }
 
   render();
+
+  (async () => {
+    const use = window.claude && window.claude.use;
+    if (!use) return;
+    live = "connecting"; render();
+    let d = null, u = null;
+    try { [d, u] = await Promise.all([use("db"), use("user")]); } catch (e) {}
+    if (!d) { live = "local"; render(); return; }
+    try { if (u && (await u.can("data.write")) === false) readOnly = true; } catch (e) {}
+    gameRef = d.doc("game/current"); handRef = d.doc("game/hand");
+    let gotGame = false;
+    const timer = setTimeout(() => { if (!gotGame) { live = "stale"; render(); } }, 10000);
+    const rerender = () => { if (view !== "setup") render(); };
+
+    gameRef.onSnapshot(snap => {
+      if (!snap.metadata.fromCache) { gotGame = true; clearTimeout(timer); live = "live"; }
+      if (snap.metadata.hasPendingWrites) return;
+      const g = snap.exists ? snap.data().game : null;
+      if (g && Array.isArray(g.players) && Array.isArray(g.rounds)) {
+        state = JSON.parse(JSON.stringify(g)); remoteEmpty = false;
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+        if (view === "setup" && setupDraft === null) view = "board";
+      } else if (!snap.metadata.fromCache) {
+        remoteEmpty = true;
+      }
+      rerender();
+    }, () => { clearTimeout(timer); gameRef = handRef = null; live = "local"; rerender(); });
+
+    handRef.onSnapshot(snap => {
+      if (snap.metadata.hasPendingWrites || handTimer || writeHand.busy()) return;
+      const h = (snap.exists && snap.data().hands) || {};
+      liveHand = h;
+      const decoded = {};
+      Object.keys(h).forEach(pid => decoded[pid] = parseItems(h[pid]));
+      if (editing && stash) stash.hands = decoded; else if (!editing) hands = decoded;
+      rerender();
+    }, () => {});
+  })();
 })();
 </script>
 </body>
