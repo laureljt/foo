@@ -892,6 +892,21 @@ function serverSample(){
         if(r.status===429)throw Object.assign(new Error('rate limited'),{code:'rate_limited'});
         throw new Error(j.error||'The server could not read the music.');
       }
+      // Gemini runs as a background job: poll until it finishes.
+      if((r.headers.get('content-type')||'').includes('application/json')){
+        const j=await r.json();
+        if(j.t!=='background'||!j.id)throw new Error(j.error||'Unexpected answer from the server.');
+        AI=j.provider==='gemini'?'Gemini':'The AI';
+        opts.onText?.({text:'Thinking...',delta:''});
+        for(;;){
+          await new Promise((ok,no)=>{const t=setTimeout(ok,4000);opts.signal?.addEventListener('abort',()=>{clearTimeout(t);no(Object.assign(new Error('Cancelled'),{name:'AbortError'}))},{once:true})});
+          const q=await fetch('/api/read?id='+encodeURIComponent(j.id),{signal:opts.signal,headers:{'x-app-password':pw}});
+          const m=await q.json().catch(()=>({t:'running'}));
+          if(m.t==='running'){opts.onText?.({text:'Thinking...',delta:''});continue}
+          if(m.t==='done')return {text:m.text||'',truncated:!!m.truncated};
+          throw Object.assign(new Error(m.error==='rate_limited'?'rate limited':(m.error||'The AI stopped with an error.')),{code:m.code});
+        }
+      }
       // The server streams one JSON object per line: start, thinking, delta, ping, done or error.
       const t0=Date.now(),rd=r.body.getReader(),dec=new TextDecoder();let buf='',text='',end=null;
       while(!end){
