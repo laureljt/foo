@@ -658,8 +658,11 @@ $('read').onclick=async()=>{
   try{
     const res=await sample(PROMPT,{images:pages.slice(),modelTier:'complex',signal:ctl.signal,cache:false,
       onText:({text})=>{const n=(text.match(/\],?\s*\[/g)||[]).length;setStatus(text.startsWith('Thinking')?'Claude is studying the pages…':`Writing out the notes… ${n} so far`)}});
-    if(res.truncated)throw new Error('The answer was cut off before the end. Try fewer pages at a time.');
-    const s=parseJson(res.text);
+    let s;
+    try{s=parseJson(res.text)}catch(e){
+      if(res.truncated)throw new Error('The answer was cut off before the end. Try one page at a time, or try again.');
+      throw e;
+    }
     if(loadSong(s,{save:true})){
       setStatus(`Done. ${song.parts.length} parts, ${events.length} notes. Press play.`+(warnings.length?' Some notes need checking (see the warning).':''));
       window.scrollTo({top:document.querySelector('main').offsetTop,behavior:'smooth'});

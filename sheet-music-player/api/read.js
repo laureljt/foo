@@ -6,6 +6,8 @@
 //   ANTHROPIC_API_KEY  Claude API key - use Claude
 //   AI_PROVIDER        optional: "gemini" or "claude" when both keys are set (default: gemini)
 //   GEMINI_MODEL       optional: Gemini model id (default: gemini-3.8-flash)
+//   GEMINI_THINKING    optional: low | medium | high (default: medium)
+//   GEMINI_MAX_TOKENS  optional: answer size limit incl. thinking (default: 65536)
 //   APP_PASSWORD       optional: visitors must enter it before the AI reads music
 import Anthropic from "@anthropic-ai/sdk";
 import { GoogleGenAI } from "@google/genai";
@@ -27,12 +29,20 @@ async function askGemini(prompt, pages) {
       { type: "text", text: prompt },
     ],
     response_format: { type: "text", mime_type: "application/json" },
-    generation_config: { thinking_level: "high", max_output_tokens: 32768 },
+    // Thinking tokens count toward max_output_tokens, so keep thinking at medium
+    // and leave plenty of room for the written-out notes.
+    generation_config: {
+      thinking_level: process.env.GEMINI_THINKING || "medium",
+      max_output_tokens: Number(process.env.GEMINI_MAX_TOKENS) || 65536,
+    },
     store: false,
   });
+  // Shows up in Vercel > Logs for each request.
+  console.log("gemini", JSON.stringify({ status: interaction.status, usage: interaction.usage, chars: (interaction.output_text || "").length }));
   return {
     text: interaction.output_text || "",
-    truncated: interaction.status !== undefined && interaction.status !== "completed",
+    truncated: ["incomplete", "budget_exceeded", "requires_continuation"].includes(interaction.status),
+    status: interaction.status,
   };
 }
 
@@ -58,6 +68,7 @@ async function askClaude(prompt, pages) {
     ],
   });
   const msg = await stream.finalMessage();
+  console.log("claude", JSON.stringify({ stop: msg.stop_reason, usage: msg.usage }));
   if (msg.stop_reason === "refusal") {
     const e = new Error("Claude declined to read this page.");
     e.status = 422;
