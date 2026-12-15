@@ -324,14 +324,29 @@ function partLevel(i){
 
 /* ---------- audio ---------- */
 let ctx=null,out=null,gains=[],lfo=null,timer=null,ptr=0,t0=0,b0=0,waves={};
+// iPhones mute Web Audio when the silent switch is on. Declaring the page a music
+// player (audioSession) and playing a silent <audio> loop puts it in "playback" mode,
+// which ignores the switch, like a music app.
+let hush=null;
+function silentWav(){
+  const n=4000,b=new Uint8Array(44+n),v=new DataView(b.buffer),w=(o,t)=>[...t].forEach((c,i)=>b[o+i]=c.charCodeAt(0));
+  w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,8000,true);v.setUint32(28,8000,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);b.fill(128,44);
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+}
+function unlockAudio(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  try{if(!hush){hush=new Audio(silentWav());hush.loop=true;hush.setAttribute('playsinline','')}hush.play().catch(()=>{})}catch(e){}
+}
 function ensureCtx(){
+  unlockAudio();
   if(!ctx){
     ctx=new (window.AudioContext||window.webkitAudioContext)();
     const mk=h=>{const re=new Float32Array(h.length),im=new Float32Array(h);return ctx.createPeriodicWave(re,im)};
     waves.piano=mk([0,1,.45,.25,.12,.08,.04,.02]);
     waves.organ=mk([0,1,.8,.15,.55,.05,.3,0,.2]);
   }
-  if(ctx.state==='suspended')ctx.resume();
+  if(ctx.state!=='running')ctx.resume().catch(()=>{});
 }
 function buildGraph(){
   out=ctx.createGain();out.gain.value=.9;
@@ -369,9 +384,12 @@ function buildPlayList(){
   const n=allVerses()?song.verses:1;
   for(let v=0;v<n;v++)for(const e of events)playList.push({...e,g:e.g+v*verseLen});
 }
-function play(){
+function play(waited){
   if(!song)return;
-  ensureCtx();buildGraph();buildPlayList();
+  ensureCtx();
+  // Phones start audio a moment after the tap: wait for it, then schedule the notes.
+  if(ctx.state!=='running'&&!waited){if(play.wait)return;play.wait=1;const go=()=>{play.wait=0;play(true)};ctx.resume().then(go,go);return}
+  buildGraph();buildPlayList();
   if(st.pos>=total()-.001)st.pos=0;
   b0=st.pos;t0=ctx.currentTime+.08;
   if(st.count){
@@ -408,7 +426,7 @@ function frame(){
   requestAnimationFrame(frame);
 }
 function halt(){
-  clearInterval(timer);timer=null;
+  clearInterval(timer);timer=null;try{hush&&hush.pause()}catch(e){}
   if(out){const o=out,l=lfo;o.gain.setTargetAtTime(0,ctx.currentTime,.02);setTimeout(()=>{o.disconnect();try{l.stop()}catch(e){}},300)}
   out=null;gains=[];st.playing=false;
 }
