@@ -49,13 +49,14 @@ async function pollGemini(id) {
   if (status === "queued" || status === "in_progress") {
     return { t: "running", status, chars: (it.output_text || "").length };
   }
-  console.log("gemini", JSON.stringify({ id, status, usage: it.usage, chars: (it.output_text || "").length }));
+  const why = (it.errors || []).map((e) => [e.code, e.message].filter(Boolean).join(": ")).join("; ");
+  console.log("gemini", JSON.stringify({ id, status, why: why || undefined, usage: it.usage, chars: (it.output_text || "").length }));
   // The answer is in hand: remove the stored job from Google's servers.
   ai.interactions.delete(id).catch(() => {});
   if (status === "completed" || status === "incomplete" || status === "budget_exceeded" || status === "requires_continuation") {
     return { t: "done", text: it.output_text || "", truncated: status !== "completed", status };
   }
-  return { t: "error", error: `Gemini stopped (${status}).` };
+  return { t: "error", error: `Gemini stopped (${status})${why ? ": " + why.slice(0, 300) : "."}`, retry: status === "failed" };
 }
 
 async function askClaude(prompt, pages, send, effort) {

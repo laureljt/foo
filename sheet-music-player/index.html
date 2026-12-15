@@ -750,9 +750,16 @@ async function readByLines(ck,signal){
     if(ls.length)crops.push(...ls);else{whole.add(crops.length);crops.push(pages[i])}
   }
   if(whole.size===crops.length)return null;
-  const call=async(prompt,images,effort)=>{
-    const res=await sample(prompt,{images,modelTier:'complex',signal,cache:false,...(sample.isServer?{effort}:{}),onText:()=>{}});
-    return parseJson(res.text);
+  // One automatic retry when a step fails on the AI's side (not for cancel, limits or permission).
+  const call=async(prompt,images,effort,again=true)=>{
+    try{
+      const res=await sample(prompt,{images,modelTier:'complex',signal,cache:false,...(sample.isServer?{effort}:{}),onText:()=>{}});
+      return parseJson(res.text);
+    }catch(e){
+      if(!again||signal.aborted||e.name==='AbortError'||e.code==='rate_limited'||e.code==='not_granted')throw e;
+      await new Promise(ok=>setTimeout(ok,3000));
+      return call(prompt,images,effort,false);
+    }
   };
   const nl=crops.length-whole.size;
   ck.say(`Found ${nl} line${nl===1?'':'s'} of music${whole.size?` (${whole.size} page${whole.size>1?'s':''} will be read whole)`:''}. Reading the title, key and parts…`);
@@ -1046,7 +1053,7 @@ function serverSample(){
           const m=await q.json().catch(()=>({t:'running'}));
           if(m.t==='running'){opts.onText?.({text:'Thinking...',delta:''});continue}
           if(m.t==='done')return {text:m.text||'',truncated:!!m.truncated};
-          throw Object.assign(new Error(m.error==='rate_limited'?'rate limited':(m.error||'The AI stopped with an error.')),{code:m.code});
+          throw Object.assign(new Error(m.error==='rate_limited'?'rate limited':(m.error||'The AI stopped with an error.')),{code:m.code,retry:!!m.retry});
         }
       }
       // The server streams one JSON object per line: start, thinking, delta, ping, done or error.
