@@ -112,6 +112,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <button class="pri" id="read" disabled>Read the music</button>
 <button id="cancel" hidden>Cancel</button>
 </div>
+<label class="chk"><input type="checkbox" id="byLine" checked> Read one line of music at a time (more accurate, slower)</label>
 <label class="chk"><input type="checkbox" id="autoProof" checked> Double-check the notes after reading (takes another minute)</label>
 <p class="status" id="status" role="status"></p>
 </section>
@@ -653,15 +654,156 @@ function parseJson(text){
   if(a<0||b<a)throw new Error('Claude did not return any song data.');
   return JSON.parse(t.slice(a,b+1));
 }
+/* ---------- line-by-line reading ---------- */
+// Find each line of music (a "system": staves joined by barlines) on a page image
+// and return zoomed-in crops of them. Returns [] when no staff lines are found.
+async function findLines(blob){
+  const bmp=await createImageBitmap(blob),W=bmp.width,H=bmp.height;
+  const c=document.createElement('canvas');c.width=W;c.height=H;
+  const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(bmp,0,0);
+  const px=x.getImageData(0,0,W,H).data,dark=new Uint8Array(W*H);
+  for(let k=0,n=W*H;k<n;k++)dark[k]=(px[k*4]*.3+px[k*4+1]*.59+px[k*4+2]*.11)<140;
+  // longest dark run in a row (allowing small gaps): staff lines are long runs
+  // (a pixel counts if it or the one just below is dark: scanned lines are faint and uneven)
+  const maxGap=Math.max(6,Math.round(W*.015));
+  const run=y=>{let best=[0,0],a=-1,last=-1;for(let i=0;i<=W;i++){const d=i<W&&(dark[y*W+i]||(y+1<H&&dark[(y+1)*W+i]));if(d){if(a<0)a=i;last=i}else if(a>=0&&i-last>maxGap){if(last-a>best[1]-best[0])best=[a,last];a=-1}}if(a>=0&&last-a>best[1]-best[0])best=[a,last];return best};
+  const lines=[];
+  for(let y=0;y<H;y++){
+    const [a,b]=run(y);if(b-a<W*.18)continue;
+    const l=lines[lines.length-1];
+    if(l&&y-l.y1<=2){l.y1=y;if(b-a>l.x1-l.x0){l.x0=a;l.x1=b}}
+    else lines.push({y0:y,y1:y,x0:a,x1:b});
+  }
+  lines.forEach(l=>l.m=(l.y0+l.y1)/2);
+  // staves: five evenly spaced lines in the same column (handles two-page spreads)
+  const staves=[],used=new Set();
+  for(let i=0;i<lines.length;i++){
+    if(used.has(i))continue;
+    const grp=[i];
+    for(let j=i+1;j<lines.length&&grp.length<5;j++){
+      if(used.has(j))continue;
+      const l=lines[j],f=lines[grp[0]];
+      if(Math.abs(l.x0-f.x0)<W*.04&&Math.abs(l.x1-f.x1)<W*.06)grp.push(j);
+    }
+    if(grp.length<5)continue;
+    const m=grp.map(g=>lines[g].m),g4=[1,2,3,4].map(k=>m[k]-m[k-1]),sp=g4.reduce((a,b)=>a+b)/4;
+    if(sp>3&&g4.every(v=>Math.abs(v-sp)<sp*.35)){grp.forEach(g=>used.add(g));staves.push({top:m[0],bot:m[4],sp,x0:Math.min(...grp.map(g=>lines[g].x0)),x1:Math.max(...grp.map(g=>lines[g].x1))})}
+  }
+  if(!staves.length)return [];
+  // order pages left to right, then top to bottom
+  const cols=[];for(const st of staves.sort((a,b)=>a.x0-b.x0)){const col=cols.find(c=>Math.abs(c.x0-st.x0)<W*.08);if(col){col.st.push(st)}else cols.push({x0:st.x0,st:[st]})}
+  // staves form one line of music when a vertical line (the system's left edge or barlines) joins them
+  const joined=(a,b)=>{
+    const y0=Math.round(a.top),y1=Math.round(b.bot),need=(y1-y0)*.8;
+    const xa=Math.max(0,Math.round(Math.min(a.x0,b.x0)-a.sp*4)),xb=Math.min(W-1,Math.round(Math.max(a.x1,b.x1)+2));
+    for(let i=xa;i<=xb;i++){let n=0;for(let y=y0;y<=y1;y++)n+=dark[y*W+i];if(n>=need)return true}
+    return false;
+  };
+  const boxes=[];
+  for(const col of cols){
+    const ss=col.st.sort((a,b)=>a.top-b.top),sys=[];
+    for(const st of ss){const last=sys[sys.length-1];if(last&&joined(last[last.length-1],st))last.push(st);else sys.push([st])}
+    // Safety check: every line on a page should have the same number of staves.
+    if(new Set(sys.map(g=>g.length)).size>1)return [];
+    const bx=sys.map(g=>({top:g[0].top,bot:g[g.length-1].bot,sp:g[0].sp,x0:Math.min(...g.map(t=>t.x0)),x1:Math.max(...g.map(t=>t.x1))}));
+    bx.forEach((b,i)=>{b.ctop=i?(bx[i-1].bot+b.top)/2:Math.max(0,b.top-b.sp*7);b.cbot=i<bx.length-1?(b.bot+bx[i+1].top)/2:Math.min(H,b.bot+b.sp*8)});
+    boxes.push(...bx);
+  }
+  return Promise.all(boxes.map(async b=>{
+    const x0=Math.max(0,Math.round(b.x0-b.sp*5)),x1=Math.min(W,Math.round(b.x1+b.sp*2)),w=x1-x0;
+    const top=Math.round(b.ctop),h=Math.round(b.cbot-b.ctop),k=Math.min(3,2000/w),o=document.createElement('canvas');
+    o.width=Math.round(w*k);o.height=Math.round(h*k);
+    const ox=o.getContext('2d');ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);ox.imageSmoothingQuality='high';ox.drawImage(c,x0,top,w,h,0,0,o.width,o.height);
+    return await new Promise(ok=>o.toBlob(ok,'image/jpeg',.92));
+  }));
+}
+const OVERVIEW=`Look at the attached sheet music pages (in order). Do not transcribe any notes. Reply with ONLY this JSON, no prose and no code fences:
+{"title":"...","composer":"... or empty","key":"G major","timeSignature":[4,4],"tempo":92,"pickup":2,"verses":2,"parts":["Soprano","Alto","Tenor","Bass"]}
+pickup: length in quarter-note beats of an incomplete first bar, else 0. verses: the number of stanzas printed between the staves. tempo: the printed marking in quarter-note beats per minute, else a fitting tempo (hymns are usually 80 to 100).
+parts: a hymn on two staves is Soprano, Alto (treble staff, stems up and down), Tenor, Bass (bass staff, stems up and down). A single melody line is ["Melody"]. Piano music is ["Right hand","Left hand"]. Otherwise one part per staff or voice, named as printed.`;
+function linePrompt(head,k,n,prev,isPage){
+  return `You are an expert music copyist. The attached image is ${isPage?`part ${k} of ${n} of a piece of sheet music: a whole page. Transcribe every line on this page, in order,`:`line ${k} of ${n} of a piece of sheet music: one row of music, cropped from the page. Transcribe ONLY this line`} into JSON so a computer can play it. Reply with ONLY the JSON object, no prose and no code fences.
+
+The piece: ${JSON.stringify(head)}
+${k===1&&head.pickup?`This first line starts with a pickup of ${head.pickup} beats.`:''}
+${prev?`The previous line ended with these notes in each part (for context only, do not repeat them): ${prev}`:''}
+
+Reply with:
+{"parts":[{"name":"Soprano","notes":[["D4",1,"Long","Thru"],["r",1]],"tieToNext":false},{"name":"Alto","notes":[["B3",1],["r",1]],"tieToNext":false}]}
+
+Rules:
+1. Give every part in this order, with exactly these names: ${JSON.stringify(head.parts)}. Two noteheads on ONE stem are two voices with the same rhythm: on the bass staff the upper notehead is the Tenor and the lower is the Bass; on the treble staff the upper is the Soprano and the lower is the Alto. Read each notehead's own line or space and count ledger lines (a notehead just above one ledger line above the bass staff is D4; one on that ledger line is C4; in bass clef the top line is A3 and the bottom line G2; in treble clef the bottom line is E4 and the top line F5). Never assume a voice repeats its previous note: check every notehead and the octave of every bass note. Piano chords are pitches joined by "+", e.g. "C4+E4+G4".
+2. Pitch: scientific pitch names, middle C = C4. Apply the key signature (${head.key||'as printed'}) and accidentals yourself; an accidental lasts to the end of its bar.
+3. Duration in quarter-note beats: sixteenth 0.25, eighth 0.5, dotted eighth 0.75, quarter 1, dotted quarter 1.5, half 2, dotted half 3, whole 4; triplet eighths 0.3333. A tie within this line joins notes into one note with the summed duration. Slurs change nothing. Rests are ["r", beats].
+4. Include every note from the start of this line to its last barline, including an incomplete bar at the start or end of the line. If the last note of a part is tied to the next line, set "tieToNext": true for that part.
+5. Lyrics go ONLY on the first part. After the duration give one syllable per verse, ${head.verses||1} verse${(head.verses||1)>1?'s':''} in order. Keep a trailing hyphen on a syllable that continues its word ("be-"), keep punctuation, and use "" for a note with no new syllable. A refrain printed once gets its words in every verse slot.
+6. Every part must add up to the same number of beats on this line. Count each bar against the time signature ${(head.timeSignature||[4,4]).join('/')} before you answer.
+7. If something is hard to read, make your best musical guess from the harmony. Always return the complete JSON.`;
+}
+const beatsOf=p=>(p.notes||[]).reduce((t,n)=>t+(Array.isArray(n)?+n[1]||0:0),0);
+async function readByLines(ck,signal){
+  // A page that can't be split cleanly is read whole.
+  const crops=[],whole=new Set();
+  for(let i=0;i<pages.length;i++){
+    ck.say(`Finding the lines of music on page ${i+1}…`);
+    let ls=[];try{ls=await findLines(pages[i])}catch(e){}
+    if(ls.length)crops.push(...ls);else{whole.add(crops.length);crops.push(pages[i])}
+  }
+  if(whole.size===crops.length)return null;
+  const call=async(prompt,images,effort)=>{
+    const res=await sample(prompt,{images,modelTier:'complex',signal,cache:false,...(sample.isServer?{effort}:{}),onText:()=>{}});
+    return parseJson(res.text);
+  };
+  const nl=crops.length-whole.size;
+  ck.say(`Found ${nl} line${nl===1?'':'s'} of music${whole.size?` (${whole.size} page${whole.size>1?'s':''} will be read whole)`:''}. Reading the title, key and parts…`);
+  const head=await call(OVERVIEW,pages.slice(),'low');
+  if(!Array.isArray(head.parts)||!head.parts.length)head.parts=['Melody'];
+  const parts=head.parts.map(name=>({name:String(name),notes:[]}));let tie=parts.map(()=>false),prev='';
+  for(let k=1;k<=crops.length;k++){
+    ck.say(whole.has(k-1)?`Reading part ${k} of ${crops.length} (a whole page)…`:`Reading line ${k} of ${crops.length} at high detail…`);
+    let r=await call(linePrompt(head,k,crops.length,prev,whole.has(k-1)),[crops[k-1]],'high');
+    const sum=x=>parts.map(p=>{const q=(x.parts||[]).find(y=>String(y.name).toLowerCase()===p.name.toLowerCase());return q?beatsOf(q):0});
+    let b=sum(r);
+    if(b.some(v=>Math.abs(v-Math.max(...b))>.01)){
+      ck.say(`Line ${k}: the parts don't add up, reading it again…`);
+      const fb=`\n\nA first attempt gave these totals in beats: ${parts.map((p,i)=>p.name+' '+b[i]).join(', ')}. They must all be equal. Recount every bar carefully.`;
+      const r2=await call(linePrompt(head,k,crops.length,prev,whole.has(k-1))+fb,[crops[k-1]],'high');
+      const b2=sum(r2);if(Math.max(...b2)-Math.min(...b2)<Math.max(...b)-Math.min(...b)){r=r2;b=b2}
+    }
+    const len=Math.max(...b);
+    parts.forEach((p,i)=>{
+      const q=(r.parts||[]).find(y=>String(y.name).toLowerCase()===p.name.toLowerCase());
+      let ns=(q?.notes||[]).filter(Array.isArray);
+      if(!ns.length&&len>0)ns=[['r',len]];
+      // pad a short part with a rest so every part stays in step
+      const short=len-beatsOf({notes:ns});if(short>.01)ns.push(['r',short]);
+      // join a note tied over the line break
+      const last=p.notes[p.notes.length-1];
+      if(tie[i]&&last&&ns[0]&&String(ns[0][0])===String(last[0])){last[1]=+last[1]+ +ns[0][1];ns=ns.slice(1)}
+      p.notes.push(...ns);tie[i]=!!q?.tieToNext;
+    });
+    prev=parts.map(p=>`${p.name}: ${JSON.stringify(p.notes.slice(-2).map(n=>n.slice(0,2)))}`).join('; ');
+  }
+  return {...head,parts};
+}
+
 $('read').onclick=async()=>{
   if(!sample||!pages.length)return;
   $('read').disabled=true;$('cancel').hidden=false;ctl=new AbortController();
   const ck=startClock(t=>setStatus(t));ck.say(`${AI} is reading the music…`);
   try{
+    let s=null;
+    if($('byLine').checked)s=await readByLines(ck,ctl.signal);
+    if(s){ck.stop();if(loadSong(s,{save:true})){
+      setStatus(`Done. ${song.parts.length} parts, ${events.length} notes, read line by line. Press play.`+(warnings.length?' Some notes need checking (see the warning).':''));
+      window.scrollTo({top:document.querySelector('main').offsetTop,behavior:'smooth'});
+      if($('autoProof').checked)runProof();
+      return;
+    }}
+    if($('byLine').checked)ck.say(`Couldn't find separate lines of music. ${AI} is reading the whole page…`);
     const res=await sample(PROMPT,{images:pages.slice(),modelTier:'complex',signal:ctl.signal,cache:false,
       onText:({text})=>{const n=(text.match(/\],?\s*\[/g)||[]).length;ck.say(text.startsWith('Thinking')?`${AI} is studying the pages…`:`Writing out the notes… ${n} so far ·`)}});
     ck.stop();
-    let s;
     try{s=parseJson(res.text)}catch(e){
       if(res.truncated)throw new Error('The answer was cut off before the end. Try one page at a time, or try again.');
       throw e;
@@ -885,7 +1027,7 @@ function serverSample(){
     if(images.reduce((n,x)=>n+x.length,0)>4_200_000)throw new Error('These pages are too large to send together. Try fewer pages at a time.');
     for(let attempt=0;attempt<3;attempt++){
       let pw='';try{pw=localStorage.getItem(KEY)||''}catch(e){}
-      const r=await fetch('/api/read',{method:'POST',signal:opts.signal,headers:{'Content-Type':'application/json','x-app-password':pw},body:JSON.stringify({prompt,images})});
+      const r=await fetch('/api/read',{method:'POST',signal:opts.signal,headers:{'Content-Type':'application/json','x-app-password':pw},body:JSON.stringify({prompt,images,effort:opts.effort})});
       if(!r.ok){
         const j=await r.json().catch(()=>({error:'The server did not answer. Is the /api/read function deployed?'}));
         if(r.status===401){const got=await askPassword(attempt>0);if(!got)throw Object.assign(new Error('A password is needed to read music on this site.'),{code:'not_granted'});continue}
@@ -927,7 +1069,7 @@ function serverSample(){
     }
     throw new Error('Wrong password.');
   };
-  f.limits=async()=>({images:true});
+  f.limits=async()=>({images:true});f.isServer=true;
   return f;
 }
 function askPassword(again){

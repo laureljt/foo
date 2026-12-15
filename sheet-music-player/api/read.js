@@ -23,7 +23,7 @@ function provider() {
 // Gemini runs in background mode: the POST starts the job and returns its id right
 // away, and the page polls GET /api/read?id=... until it finishes. That way Gemini
 // can think as long as it needs without hitting Vercel's 5-minute request limit.
-async function startGemini(prompt, pages) {
+async function startGemini(prompt, pages, effort) {
   const ai = new GoogleGenAI({});
   const interaction = await ai.interactions.create({
     model: process.env.GEMINI_MODEL || "gemini-4-hydrogen",
@@ -33,7 +33,7 @@ async function startGemini(prompt, pages) {
     ],
     response_format: { type: "text", mime_type: "application/json" },
     generation_config: {
-      thinking_level: process.env.GEMINI_THINKING || "medium",
+      thinking_level: effort || process.env.GEMINI_THINKING || "medium",
       max_output_tokens: Number(process.env.GEMINI_MAX_TOKENS) || 65536,
     },
     background: true,
@@ -58,12 +58,12 @@ async function pollGemini(id) {
   return { t: "error", error: `Gemini stopped (${status}).` };
 }
 
-async function askClaude(prompt, pages, send) {
+async function askClaude(prompt, pages, send, effort) {
   const client = new Anthropic();
   const stream = client.beta.messages.stream({
     model: "claude-opus-5-5",
     max_tokens: 64000,
-    output_config: { effort: "high" },
+    output_config: { effort: effort || "high" },
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
     messages: [
@@ -141,6 +141,7 @@ export default async function handler(req, res) {
     return;
   }
   const { prompt, images } = req.body || {};
+  const effort = ["low", "medium", "high"].includes(req.body?.effort) ? req.body.effort : undefined;
   if (typeof prompt !== "string" || !prompt.trim()) {
     res.status(400).json({ error: "Missing prompt." });
     return;
@@ -149,7 +150,7 @@ export default async function handler(req, res) {
 
   if (which === "gemini") {
     try {
-      const id = await startGemini(prompt, pages);
+      const id = await startGemini(prompt, pages, effort);
       res.status(200).json({ t: "background", provider: which, id });
     } catch (err) {
       const e = explain(err, name);
@@ -167,7 +168,7 @@ export default async function handler(req, res) {
   send({ t: "start", provider: which });
   const ping = setInterval(() => send({ t: "ping" }), 10000);
   try {
-    const out = await askClaude(prompt, pages, send);
+    const out = await askClaude(prompt, pages, send, effort);
     send({ t: "done", truncated: out.truncated, status: out.status || null });
   } catch (err) {
     send({ t: "error", ...explain(err, name) });
