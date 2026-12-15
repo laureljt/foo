@@ -868,7 +868,7 @@ $('applyFix').onclick=()=>{
 renderLib();
 loadSong(sampleSong(),{sample:true});
 labels();
-/* Outside claude.ai (for example on Vercel): ask Claude through this site's /api/claude function */
+/* Outside claude.ai (for example on Vercel): ask the AI through this site's /api/read function */
 function serverSample(){
   const KEY='smp.pw';
   const b64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=()=>no(r.error);r.readAsDataURL(blob)});
@@ -877,8 +877,8 @@ function serverSample(){
     if(images.reduce((n,x)=>n+x.length,0)>4_200_000)throw new Error('These pages are too large to send together. Try fewer pages at a time.');
     for(let attempt=0;attempt<3;attempt++){
       let pw='';try{pw=localStorage.getItem(KEY)||''}catch(e){}
-      const r=await fetch('/api/claude',{method:'POST',signal:opts.signal,headers:{'Content-Type':'application/json','x-app-password':pw},body:JSON.stringify({prompt,images})});
-      const j=await r.json().catch(()=>({error:'The server did not answer. Is the /api/claude function deployed?'}));
+      const r=await fetch('/api/read',{method:'POST',signal:opts.signal,headers:{'Content-Type':'application/json','x-app-password':pw},body:JSON.stringify({prompt,images})});
+      const j=await r.json().catch(()=>({error:'The server did not answer. Is the /api/read function deployed?'}));
       if(r.status===401){const got=await askPassword(attempt>0);if(!got)throw Object.assign(new Error('A password is needed to read music on this site.'),{code:'not_granted'});continue}
       if(r.status===429)throw Object.assign(new Error('rate limited'),{code:'rate_limited'});
       if(!r.ok)throw new Error(j.error||'The server could not read the music.');
