@@ -893,7 +893,7 @@ function serverSample(){
         throw new Error(j.error||'The server could not read the music.');
       }
       // The server streams one JSON object per line: start, thinking, delta, ping, done or error.
-      const rd=r.body.getReader(),dec=new TextDecoder();let buf='',text='',end=null;
+      const t0=Date.now(),rd=r.body.getReader(),dec=new TextDecoder();let buf='',text='',end=null;
       while(!end){
         const {value,done}=await rd.read();if(done)break;
         buf+=dec.decode(value,{stream:true});let k;
@@ -906,7 +906,7 @@ function serverSample(){
           else if(m.t==='done'||m.t==='error')end=m;
         }
       }
-      if(!end)throw new Error('The connection closed before the answer finished. Try again.');
+      if(!end)throw new Error(Date.now()-t0>270000?'The server stopped after 5 minutes (Vercel\u2019s time limit) before the answer finished. Try one page at a time.':'The connection closed before the answer finished. Try again.');
       if(end.t==='error')throw Object.assign(new Error(end.error==='rate_limited'?'rate limited':end.error),{code:end.code});
       return {text,truncated:!!end.truncated};
     }

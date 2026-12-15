@@ -6,8 +6,8 @@
 //   ANTHROPIC_API_KEY  Claude API key - use Claude
 //   AI_PROVIDER        optional: "gemini" or "claude" when both keys are set (default: gemini)
 //   GEMINI_MODEL       optional: Gemini model id (default: gemini-3.8-flash)
-//   GEMINI_THINKING    optional: low | medium | high (default: medium)
-//   GEMINI_MAX_TOKENS  optional: answer size limit incl. thinking (default: 65536)
+//   GEMINI_THINKING    optional: low | medium | high (default: low)
+//   GEMINI_MAX_TOKENS  optional: answer size limit incl. thinking (default: 32768)
 //   APP_PASSWORD       optional: visitors must enter it before the AI reads music
 import Anthropic from "@anthropic-ai/sdk";
 import { GoogleGenAI } from "@google/genai";
@@ -29,11 +29,11 @@ async function askGemini(prompt, pages, send) {
       { type: "text", text: prompt },
     ],
     response_format: { type: "text", mime_type: "application/json" },
-    // Thinking tokens count toward max_output_tokens, so keep thinking at medium
-    // and leave plenty of room for the written-out notes.
+    // Thinking tokens count toward max_output_tokens and take time; Vercel stops a
+    // request after 5 minutes. Low thinking keeps a two-page hymn well inside that.
     generation_config: {
-      thinking_level: process.env.GEMINI_THINKING || "medium",
-      max_output_tokens: Number(process.env.GEMINI_MAX_TOKENS) || 65536,
+      thinking_level: process.env.GEMINI_THINKING || "low",
+      max_output_tokens: Number(process.env.GEMINI_MAX_TOKENS) || 32768,
     },
     store: false,
     stream: true,
