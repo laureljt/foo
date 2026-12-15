@@ -567,6 +567,8 @@ $('audioFile').onchange=e=>{
 
 /* ---------- sheet music upload ---------- */
 let pages=[];
+let AI='Claude';
+function startClock(set){const t0=Date.now();let msg='';const f=()=>{const n=Math.floor((Date.now()-t0)/1000);set(`${msg} ${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`)};const id=setInterval(f,1000);return {say(m){msg=m;f()},stop(){clearInterval(id)}}}
 function setStatus(t,err){const s=$('status');s.textContent=t;s.classList.toggle('err',!!err)}
 async function toJpeg(src,max=2200){
   let bmp;
@@ -654,10 +656,11 @@ function parseJson(text){
 $('read').onclick=async()=>{
   if(!sample||!pages.length)return;
   $('read').disabled=true;$('cancel').hidden=false;ctl=new AbortController();
-  setStatus('Claude is reading the music… this can take a minute.');
+  const ck=startClock(t=>setStatus(t));ck.say(`${AI} is reading the music…`);
   try{
     const res=await sample(PROMPT,{images:pages.slice(),modelTier:'complex',signal:ctl.signal,cache:false,
-      onText:({text})=>{const n=(text.match(/\],?\s*\[/g)||[]).length;setStatus(text.startsWith('Thinking')?'Claude is studying the pages…':`Writing out the notes… ${n} so far`)}});
+      onText:({text})=>{const n=(text.match(/\],?\s*\[/g)||[]).length;ck.say(text.startsWith('Thinking')?`${AI} is studying the pages…`:`Writing out the notes… ${n} so far ·`)}});
+    ck.stop();
     let s;
     try{s=parseJson(res.text)}catch(e){
       if(res.truncated)throw new Error('The answer was cut off before the end. Try one page at a time, or try again.');
@@ -673,7 +676,7 @@ $('read').onclick=async()=>{
     else if(e.code==='rate_limited')setStatus('Too many requests just now. Wait a minute, then try again.',true);
     else if(e.code==='not_granted')setStatus('Reading music needs permission to ask Claude. Allow it, then try again.',true);
     else setStatus((e.message||'Something went wrong')+' Try again.',true);
-  }finally{$('cancel').hidden=true;$('read').disabled=!pages.length;ctl=null}
+  }finally{ck.stop();$('cancel').hidden=true;$('read').disabled=!pages.length;ctl=null}
 };
 $('cancel').onclick=()=>ctl&&ctl.abort();
 
@@ -806,11 +809,12 @@ async function runProof(){
   if(!pages.length){setProof('Add the sheet music pages under Sheet music first, so Claude can compare against them.',true);return}
   if(proofCtl){proofCtl.abort();return}
   proofCtl=new AbortController();$('proof').textContent='Cancel double-check';
-  setProof('Claude is comparing every note with the page… this can take a minute.');
+  const ck=startClock(t=>setProof(t));ck.say(`${AI} is comparing every note with the page…`);
   try{
     const prompt=PROOF.replace('${TITLE}',song.title||'').replace('${KEY}',song.key||'').replace('${TIME}',song.timeSignature.join('/')).replace('${LISTING}',listing());
     const res=await sample(prompt,{images:pages.slice(),modelTier:'complex',signal:proofCtl.signal,cache:false,
-      onText:({text})=>setProof(text.startsWith('Thinking')?'Claude is studying the page…':'Writing up what it found…')});
+      onText:({text})=>ck.say(text.startsWith('Thinking')?`${AI} is studying the page…`:`Writing up what it found…`)});
+    ck.stop();
     const r=parseJson(res.text);
     proofItems=[];proofOther=(Array.isArray(r.other)?r.other:[]).map(String);
     for(const c of Array.isArray(r.corrections)?r.corrections:[]){
@@ -831,7 +835,7 @@ async function runProof(){
     if(proofCtl&&proofCtl.signal.aborted)setProof('Double-check cancelled.');
     else if(e.code==='rate_limited')setProof('Too many requests just now. Wait a minute, then try again.',true);
     else setProof((e.message||'Something went wrong.')+' Try again.',true);
-  }finally{proofCtl=null;$('proof').textContent='Double-check against the page'}
+  }finally{ck.stop();proofCtl=null;$('proof').textContent='Double-check against the page'}
 }
 $('proof').onclick=runProof;
 function renderIssues(){
@@ -873,6 +877,7 @@ loadSong(sampleSong(),{sample:true});
 labels();
 /* Outside claude.ai (for example on Vercel): ask the AI through this site's /api/read function */
 function serverSample(){
+  AI='The AI';
   const KEY='smp.pw';
   const b64=blob=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(',')[1]);r.onerror=()=>no(r.error);r.readAsDataURL(blob)});
   const f=async(prompt,opts={})=>{
@@ -881,11 +886,29 @@ function serverSample(){
     for(let attempt=0;attempt<3;attempt++){
       let pw='';try{pw=localStorage.getItem(KEY)||''}catch(e){}
       const r=await fetch('/api/read',{method:'POST',signal:opts.signal,headers:{'Content-Type':'application/json','x-app-password':pw},body:JSON.stringify({prompt,images})});
-      const j=await r.json().catch(()=>({error:'The server did not answer. Is the /api/read function deployed?'}));
-      if(r.status===401){const got=await askPassword(attempt>0);if(!got)throw Object.assign(new Error('A password is needed to read music on this site.'),{code:'not_granted'});continue}
-      if(r.status===429)throw Object.assign(new Error('rate limited'),{code:'rate_limited'});
-      if(!r.ok)throw new Error(j.error||'The server could not read the music.');
-      return {text:j.text||'',truncated:!!j.truncated};
+      if(!r.ok){
+        const j=await r.json().catch(()=>({error:'The server did not answer. Is the /api/read function deployed?'}));
+        if(r.status===401){const got=await askPassword(attempt>0);if(!got)throw Object.assign(new Error('A password is needed to read music on this site.'),{code:'not_granted'});continue}
+        if(r.status===429)throw Object.assign(new Error('rate limited'),{code:'rate_limited'});
+        throw new Error(j.error||'The server could not read the music.');
+      }
+      // The server streams one JSON object per line: start, thinking, delta, ping, done or error.
+      const rd=r.body.getReader(),dec=new TextDecoder();let buf='',text='',end=null;
+      while(!end){
+        const {value,done}=await rd.read();if(done)break;
+        buf+=dec.decode(value,{stream:true});let k;
+        while((k=buf.indexOf('\n'))>=0){
+          const line=buf.slice(0,k).trim();buf=buf.slice(k+1);if(!line)continue;
+          let m;try{m=JSON.parse(line)}catch(e){continue}
+          if(m.t==='start'&&m.provider)AI=m.provider==='gemini'?'Gemini':'Claude';
+          else if(m.t==='thinking'||m.t==='ping'){if(!text)opts.onText?.({text:'Thinking...',delta:''})}
+          else if(m.t==='delta'){text+=m.text;opts.onText?.({text,delta:m.text})}
+          else if(m.t==='done'||m.t==='error')end=m;
+        }
+      }
+      if(!end)throw new Error('The connection closed before the answer finished. Try again.');
+      if(end.t==='error')throw Object.assign(new Error(end.error==='rate_limited'?'rate limited':end.error),{code:end.code});
+      return {text,truncated:!!end.truncated};
     }
     throw new Error('Wrong password.');
   };

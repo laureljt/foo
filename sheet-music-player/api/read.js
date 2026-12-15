@@ -20,9 +20,9 @@ function provider() {
   return null;
 }
 
-async function askGemini(prompt, pages) {
+async function askGemini(prompt, pages, send) {
   const ai = new GoogleGenAI({});
-  const interaction = await ai.interactions.create({
+  const stream = await ai.interactions.create({
     model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
     input: [
       ...pages.map((data) => ({ type: "image", data, mime_type: "image/jpeg" })),
@@ -36,17 +36,31 @@ async function askGemini(prompt, pages) {
       max_output_tokens: Number(process.env.GEMINI_MAX_TOKENS) || 65536,
     },
     store: false,
+    stream: true,
   });
+  let text = "", status, usage;
+  for await (const ev of stream) {
+    if (ev.event_type === "step.delta") {
+      if (ev.delta?.type === "text" && ev.delta.text) {
+        text += ev.delta.text;
+        send({ t: "delta", text: ev.delta.text });
+      } else if (ev.delta?.type === "thought_summary" || ev.delta?.type === "thought_signature" || ev.delta?.type === "thought") {
+        send({ t: "thinking" });
+      }
+      if (ev.metadata?.total_usage) usage = ev.metadata.total_usage;
+    } else if (ev.event_type === "interaction.completed") {
+      status = ev.interaction?.status;
+      if (ev.interaction?.usage) usage = ev.interaction.usage;
+    } else if (ev.event_type === "error") {
+      throw Object.assign(new Error(ev.error?.message || "Gemini stopped with an error."), { status: ev.error?.code });
+    }
+  }
   // Shows up in Vercel > Logs for each request.
-  console.log("gemini", JSON.stringify({ status: interaction.status, usage: interaction.usage, chars: (interaction.output_text || "").length }));
-  return {
-    text: interaction.output_text || "",
-    truncated: ["incomplete", "budget_exceeded", "requires_continuation"].includes(interaction.status),
-    status: interaction.status,
-  };
+  console.log("gemini", JSON.stringify({ status, usage, chars: text.length }));
+  return { text, truncated: ["incomplete", "budget_exceeded", "requires_continuation"].includes(status), status };
 }
 
-async function askClaude(prompt, pages) {
+async function askClaude(prompt, pages, send) {
   const client = new Anthropic();
   const stream = client.beta.messages.stream({
     model: "claude-opus-5-5",
@@ -67,6 +81,8 @@ async function askClaude(prompt, pages) {
       },
     ],
   });
+  stream.on("text", (delta) => send({ t: "delta", text: delta }));
+  stream.on("thinking", () => send({ t: "thinking" }));
   const msg = await stream.finalMessage();
   console.log("claude", JSON.stringify({ stop: msg.stop_reason, usage: msg.usage }));
   if (msg.stop_reason === "refusal") {
@@ -100,12 +116,20 @@ export default async function handler(req, res) {
   }
   const pages = Array.isArray(images) ? images.slice(0, 8) : [];
 
+  // Stream progress as newline-delimited JSON so the page can show it live.
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("X-Accel-Buffering", "no");
+  const send = (o) => res.write(JSON.stringify(o) + "\n");
+  send({ t: "start", provider: which });
+  const ping = setInterval(() => send({ t: "ping" }), 10000);
+  const name = which === "gemini" ? "Gemini" : "Claude";
   try {
-    const out = which === "gemini" ? await askGemini(prompt, pages) : await askClaude(prompt, pages);
-    res.status(200).json({ ...out, provider: which });
+    const out = which === "gemini" ? await askGemini(prompt, pages, send) : await askClaude(prompt, pages, send);
+    send({ t: "done", truncated: out.truncated, status: out.status || null });
   } catch (err) {
     const status = err.status || err.code;
-    const name = which === "gemini" ? "Gemini" : "Claude";
     // Gemini puts the readable reason in a JSON body; Claude in err.message.
     let detail = String(err.message || err);
     try {
@@ -114,10 +138,15 @@ export default async function handler(req, res) {
       if (e?.message) detail = e.message;
       if (JSON.stringify(e || {}).includes("API_KEY_INVALID")) detail = "API_KEY_INVALID";
     } catch {}
-    if (status === 429) res.status(429).json({ error: "rate_limited" });
-    else if (status === 401 || status === 403 || detail === "API_KEY_INVALID")
-      res.status(500).json({ error: `The server's ${name} API key is missing or wrong.` });
-    else if (status === 422) res.status(422).json({ error: err.message });
-    else res.status(502).json({ error: `${name} API error: ${detail.slice(0, 300)}` });
+    console.log("error", name, status, detail.slice(0, 300));
+    let msg;
+    if (status === 429) msg = "rate_limited";
+    else if (status === 401 || status === 403 || detail === "API_KEY_INVALID") msg = `The server's ${name} API key is missing or wrong.`;
+    else if (status === 422) msg = err.message;
+    else msg = `${name} API error: ${detail.slice(0, 300)}`;
+    send({ t: "error", error: msg, code: status === 429 ? "rate_limited" : undefined });
+  } finally {
+    clearInterval(ping);
+    res.end();
   }
 }
